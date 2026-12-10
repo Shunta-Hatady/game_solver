@@ -4,7 +4,7 @@
 巣に帰ると、連れているひよこの数 k に対して k*k 点（色やタイミングで倍率がかかる）。
 ねこが列に触れると、そのひよこから後ろが全員逃げる。80手で終わり。
 
-追加ルール（下のスイッチで1つずつオン・オフできる。いま有効なのは A1・A2・A3・B2）
+追加ルール（下のスイッチで1つずつオン・オフできる。いま有効なのは A1・A2・A3・B1・B2・C2）
   A1 色ひよこ     : ひよこは3色。列が1色だけなら×2、3色そろっていれば+5
   A2 巣の混雑     : 帰るたびに巣が混む（最大3）。混雑1につき帰ったときの点が1/4減る。5手ごとに1下がる
   A3 おうち時間   : 20手ごとの後半5手（15〜19手目、35〜39手目…）に帰ると×2
@@ -20,11 +20,11 @@ from api import GameBase
 COLOR_RULE = True      # A1
 CROWD_RULE = True      # A2
 HOME_TIME_RULE = True  # A3
-MORE_CATS_RULE = False  # B1
+MORE_CATS_RULE = True   # B1
 SLEEP_RULE = True      # B2
 SCARE_RULE = False      # B3
 GRASS_RULE = False      # C1
-TIMEOUT_RULE = False    # C2
+TIMEOUT_RULE = True     # C2
 
 # ---- 数値 ----
 SIZE = 7

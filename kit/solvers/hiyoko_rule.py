@@ -1,13 +1,16 @@
 """ひよこのおさんぽ ソルバー1「規則で打つ（近いもの優先）」
 
-一番近いまいごに向かい、列が2羽以上になったら最短経路で巣に帰る。
-色・おうち時間・ねこの狙い・巣の混雑は見ない。先読みもしない。比較の基準にする。
+一番近いまいごに向かい、列が RETURN_AT 羽以上になったら（おうち時間なら HOME_RETURN_AT 羽以上で）
+最短経路で巣に帰る。色・ねこ・まいごの時間切れ・巣の混雑は見ない。先読みもしない。比較の基準にする。
+2つの羽数は、いまのルール（ねこが増える・まいごの時間切れあり）で調べた中で一番良かった組み合わせ。
+（わざと弱い決まりにしないため。帰る羽数を 3〜7、おうち時間の羽数を 2・3・なし で調べた）
 """
 from collections import deque
 from types import SimpleNamespace
 
 MOVES = {"うえ": (-1, 0), "した": (1, 0), "ひだり": (0, -1), "みぎ": (0, 1)}
-RETURN_AT = 2  # この羽数になったら帰る
+RETURN_AT = 6       # この羽数になったら帰る
+HOME_RETURN_AT = 2  # おうち時間なら この羽数で帰る
 
 
 _rules_cache = {}
@@ -44,7 +47,8 @@ def act(game):
     G = rules(game)
     blocked = set(game.train[:-1]) | {c["pos"] for c in game.cats}
     info = first_steps(G, game, blocked)
-    if len(game.train) >= RETURN_AT:
+    k = len(game.train)
+    if k >= RETURN_AT or (game.is_home_time() and k >= HOME_RETURN_AT):
         targets = [G.NEST]
     else:
         targets = list(game.chicks)
