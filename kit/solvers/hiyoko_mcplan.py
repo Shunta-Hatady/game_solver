@@ -9,6 +9,14 @@
 
 hiyoko_plan.py は ねこの危険を「1羽が1手で切られる確率」という式で見積もるが、
 このソルバーは 道順ごとに本物の ねこの動きで試して測る。ここが違い。
+
+アイテム（ルール D）があるときは、候補を次のように増やす（見込みの高い上位 ITEM_TOP 本だけ）。
+  - 庭のアイテムを 先に拾いに行ってから その道順をたどる
+  - 持っているアイテムの「使い方」をつけた道順（ベル / ねむり草 / 両方）
+    ベル    : 拾い終わって帰る途中、巣まで BELL_LEN マス以内に来たら鳴らす
+    ねむり草: 起きている ねこが列から NAP_NEAR マス以内に来たら使う
+  使うか取っておくかも試行で比べる。そのため試行の点には、持っているアイテムの数の増減 × ITEM_VALUE を足す
+  （使えば その分減るので、使って得する見込みが ITEM_VALUE より大きいときだけ 使う道順が選ばれる）。
 """
 import importlib.util
 import time
@@ -17,6 +25,10 @@ from pathlib import Path
 TIME_BUDGET_SEC = 0.05
 HORIZON = 30     # 1回の試行で打ち進める手数の上限
 FUTURE_RATE = 1.0
+ITEM_VALUE = {"ベル": 15.0, "ねむり草": 10.0}  # 持っているアイテム1個の値打ち（残り手数が少ないと下げる）
+ITEM_VALUE_TURNS = 30  # 残りがこの手数より少ないと、値打ちを 残り手数/この数 に下げる
+NAP_NEAR = 2           # ねむり草を使う、ねこと列の近さ
+ITEM_TOP = 3           # アイテムの候補を足す、上位の道順の数
 
 _spec = importlib.util.spec_from_file_location("hiyoko_plan_for_mcplan", Path(__file__).with_name("hiyoko_plan.py"))
 P = importlib.util.module_from_spec(_spec)
@@ -28,19 +40,46 @@ def md(p, q) -> int:
     return abs(p[0] - q[0]) + abs(p[1] - q[1])
 
 
-def follow(G, g, targets, arrive):
-    """道順に沿って1手選ぶ。targets: まだ拾っていない まいごの位置（拾う順）。arrive: 巣に入りたい手の番号。"""
+def has_items(G) -> bool:
+    return getattr(G, "ITEM_RULE", False)
+
+
+def item_at(g, p) -> bool:
+    return getattr(g, "item", None) is not None and g.item["pos"] == p
+
+
+def use_item(G, g, targets, use):
+    """道順の「アイテムの使い方」use に従って、いま使うアイテムを返す（使わないなら None）。"""
+    if not use or not g.train:
+        return None
+    k = len(g.train)
+    if ("ベル" in use and g.bag["ベル"] > 0 and not targets and k >= 2 and not g.is_home_time()
+            and md(g.hen, G.NEST) <= G.BELL_LEN):
+        return "ベル"
+    if "ねむり草" in use and g.bag["ねむり草"] > 0 and k >= 2:
+        awake = [c["pos"] for c in g.cats if c["sleep"] == 0]
+        if awake and min(md(c, t) for c in awake for t in g.train) <= NAP_NEAR:
+            return "ねむり草"
+    return None
+
+
+def follow(G, g, targets, arrive, use=()):
+    """道順に沿って1手選ぶ。targets: まだ拾っていない まいご（やアイテム）の位置（拾う順）。
+    arrive: 巣に入りたい手の番号。use: アイテムの使い方（"ベル" / "ねむり草" を入れた組）。"""
     legal = g.legal_actions()
     if len(legal) == 1:
         return legal[0]
-    while targets and targets[0] not in g.chicks:
+    while targets and targets[0] not in g.chicks and not item_at(g, targets[0]):
         targets.pop(0)
+    item = use_item(G, g, targets, use)
+    if item in legal:
+        return item
     awake = [c["pos"] for c in g.cats if c["sleep"] == 0]
     hen = g.hen
     goal = targets[0] if targets else G.NEST
     # 寄り道: 巣に早く着きすぎるなら、巣に入らずに近くで時間をつぶす
     wait = False
-    if not targets and arrive is not None:
+    if not targets and arrive is not None and not getattr(g, "bell", 0):
         rest = arrive - g.turn + 1          # 巣に入る手まで、この手を入れて あと何手か
         wait = md(hen, G.NEST) < rest
     best, best_key = None, None
@@ -65,8 +104,9 @@ def follow(G, g, targets, arrive):
 def playout(G, game, plan, future_rate=None) -> float:
     g = game.clone()
     p0 = g.points
-    _, seq, _, arrive = plan
+    _, seq, _, arrive, use = plan
     targets = list(seq)
+    bag0 = dict(g.bag) if has_items(G) else None
     had_train = bool(g.train)
     for _ in range(HORIZON):
         if g.done():
@@ -74,11 +114,15 @@ def playout(G, game, plan, future_rate=None) -> float:
         if had_train and not g.train and g.hen == G.NEST:
             break  # 帰った
         had_train = had_train or bool(g.train)
-        g.step(follow(G, g, targets, arrive))
+        g.step(follow(G, g, targets, arrive, use))
     left = G.MAX_TURNS - g.turn
     rest = 0.5 * len(g.train) ** 2 if g.train else 0.0  # 帰れなかった列は少しだけ数える
     fr = FUTURE_RATE if future_rate is None else future_rate
-    return g.points - p0 + fr * left + rest
+    v = g.points - p0 + fr * left + rest
+    if bag0 is not None:  # アイテムを拾えば得、使えば その分の値打ちが減る
+        scale = min(1.0, left / ITEM_VALUE_TURNS)
+        v += sum(ITEM_VALUE[k] * scale * (g.bag[k] - bag0[k]) for k in ITEM_VALUE)
+    return v
 
 
 def candidates(G, game) -> list:
@@ -89,7 +133,17 @@ def candidates(G, game) -> list:
         key = (len(pl[1]), pl[2] > 0)
         if key not in seen and (pl[1] or game.train):
             seen.add(key)
-            cands.append(pl)
+            cands.append(tuple(pl) + ((),))  # 最後は アイテムの使い方（使わない）
+    if has_items(G) and cands:
+        top = cands[:ITEM_TOP]
+        it = game.item
+        if it is not None and game.bag[it["kind"]] < G.ITEM_MAX:  # 先にアイテムを拾いに行く
+            for pl in top:
+                cands.append((pl[0], [it["pos"]] + list(pl[1]), 0, None, ()))
+        uses = [u for u in (("ベル",), ("ねむり草",), ("ベル", "ねむり草")) if all(game.bag[k] > 0 for k in u)]
+        for pl in top:
+            for u in uses:  # ベルで おうち時間を作るなら、本物のおうち時間を待つ寄り道はしない
+                cands.append((pl[0], pl[1], pl[2], None if "ベル" in u else pl[3], u))
     return cands
 
 
@@ -111,4 +165,4 @@ def act(game):
         counts[k] += 1
         i += 1
     best = cands[max(range(len(cands)), key=lambda k: totals[k] / counts[k])]
-    return follow(G, game, list(best[1]), best[3])
+    return follow(G, game, list(best[1]), best[3], best[4])

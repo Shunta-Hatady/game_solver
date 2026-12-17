@@ -6,6 +6,8 @@
    このとき ねこは「決して眠らず、必ず列のまん中に近づく」と決めつける（乱数を固定する）。
    新しく出る まいごの場所も 固定（空いている先頭のマス）にする。
 3. 先読みの結果（入った点 ＋ 残り手数 × FUTURE_RATE）が一番高い道順の、最初の1手を打つ。
+アイテム（ルール D）の候補（拾いに行く・ベル・ねむり草の使い方）も hiyoko_mcplan.py と同じものを読む。
+ねこは必ず追ってくると決めつけるので、ねむり草は mcplan より使いたがる。
 
 hiyoko_mcplan.py は ねこを確率どおりに動かして何十回も試し、平均で比べる。
 このソルバーは いちばん手ごわい ねこ1通りだけを読む。危ない道順を避けやすいが、
@@ -60,4 +62,4 @@ def act(game):
         v = M.playout(G, fixed_clone(game), pl, FUTURE_RATE)
         if best_v is None or v > best_v:
             best, best_v = pl, v
-    return M.follow(G, game, list(best[1]), best[3])
+    return M.follow(G, game, list(best[1]), best[3], best[4])
