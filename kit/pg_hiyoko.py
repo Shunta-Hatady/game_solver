@@ -3,6 +3,7 @@
 uv run python kit/pg_hiyoko.py [--seed 0] [--mute]
 
   矢印キー / WASD : 移動   スペース : まつ（動けないときだけ）   e : おどかす（B3 が有効なとき）
+  b : ベルを使う   z : ねむり草を使う（アイテム D が有効なとき）
   r : 同じ seed で最初から   n / p : 次 / 前の seed   Esc : タイトルへ
   1 / 2 / 3 : ソルバー（rule / lookahead / mcplan）に続きを打たせる   0 : 自分で打つ
   m : 音を消す / 出す   F11 : 全画面
@@ -87,6 +88,7 @@ CHICK_NAME = {"y": "きいろ", "w": "しろ", "b": "ちゃいろ"}
 CAT = (hexc("#b9a7e6"), hexc("#8f7bc8"))
 CAT_SLEEP = (hexc("#d7cff0"), hexc("#ada1d6"))
 HOME_GOLD = hexc("#ffb627")
+ITEM_KEY = {"ベル": "b", "ねむり草": "z"}
 ROSE = hexc("#ff6b8b")
 RED = hexc("#d63031")
 WHITE = hexc("#ffffff")
@@ -94,7 +96,7 @@ WHITE = hexc("#ffffff")
 KEYMAP = {
     pygame.K_UP: "うえ", pygame.K_w: "うえ", pygame.K_DOWN: "した", pygame.K_s: "した",
     pygame.K_LEFT: "ひだり", pygame.K_a: "ひだり", pygame.K_RIGHT: "みぎ", pygame.K_d: "みぎ",
-    pygame.K_SPACE: "まつ", pygame.K_e: "おどかす",
+    pygame.K_SPACE: "まつ", pygame.K_e: "おどかす", pygame.K_b: "ベル", pygame.K_z: "ねむり草",
 }
 
 
@@ -239,6 +241,11 @@ class Sound:
                        (n(91), n(91), 0.08), (n(96), n(96), 0.45)], 0.16, "square"),
             "homeend": S([(n(72), n(67), 0.16), (n(67), n(60), 0.4)], 0.15, "tri", vibrato=5),
             "stamp": S([(150, 55, 0.2)], 0.3, "square"),
+            # アイテム
+            "get": S([(n(84), n(84), 0.06), (n(88), n(88), 0.06), (n(91), n(91), 0.06), (n(96), n(96), 0.2)],
+                     0.15, "square"),
+            "bell": S([(n(93), n(93), 0.5)], 0.16, "tri", vibrato=6),
+            "lullaby": S([(n(79), n(79), 0.22), (n(76), n(76), 0.22), (n(72), n(72), 0.5)], 0.14, "tri", vibrato=4),
             "end": S([(n(72), n(72), 0.12), (n(76), n(76), 0.12), (n(79), n(79), 0.12), (n(84), n(84), 0.35)],
                      0.16, "tri"),
         }
@@ -444,6 +451,7 @@ class App:
         return {"hen": g.hen, "train": list(g.train), "colors": list(g.train_colors),
                 "cats": [c["pos"] for c in g.cats], "points": g.points,
                 "chicks": {p: v[0] for p, v in g.chicks.items()},
+                "bag": dict(g.bag) if hiyoko.ITEM_RULE else {},
                 "breakdown": self.breakdown(g), "pre": g.clone()}
 
     def breakdown(self, g):
@@ -494,11 +502,19 @@ class App:
         now_home = g.is_home_time()
         if not g.done() and hiyoko.HOME_TIME_RULE:
             if now_home and not was_home:
-                self.fx_home_start()
+                self.fx_home_start(bell=action == "ベル")
             elif was_home and not now_home:
                 self.fx_home_end(delay=1.4 if delivered else 0.0)
             elif hiyoko.HOME_START - g.turn % hiyoko.HOME_PERIOD == 2:
                 self.sound.play("soon")
+
+        got = next((k for k in hiyoko.ITEMS if g.bag[k] > old["bag"][k]), None) if hiyoko.ITEM_RULE else None
+        if got:
+            self.fx_get(g.hen, got)
+        if action == "ベル":
+            self.sound.play("bell")
+        elif action == "ねむり草":
+            self.fx_nap()
 
         if delivered:
             self.msg = f"おかえり！ +{gained} 点"
@@ -520,6 +536,12 @@ class App:
             self.fx_pick(g.hen)
         elif action == "おどかす":
             self.msg = "シャーッ！ ねこを おどかした"
+        elif action == "ベル":
+            self.msg = f"カラーン♪ {hiyoko.BELL_LEN}手だけ おうち時間！"
+        elif action == "ねむり草":
+            self.msg = f"すやぁ… ねこが {hiyoko.NAP_LEN}手 ねむった"
+        elif got:
+            self.msg = f"{got}を ひろった！（{ITEM_KEY[got]} キーで使う）"
         else:
             self.msg = ""
         if g.done():
@@ -535,7 +557,9 @@ class App:
     def try_move(self, action) -> None:
         if action not in self.game.legal_actions():
             self.msg = {"まつ": "動けるときは 待てないよ",
-                        "おどかす": "となりに ねこがいないか、おどかす回数がないよ"}.get(action, "そっちには 進めないよ")
+                        "おどかす": "となりに ねこがいないか、おどかす回数がないよ",
+                        "ベル": "ベルを もっていないよ",
+                        "ねむり草": "ねむり草を もっていないよ"}.get(action, "そっちには 進めないよ")
             self.sound.play("bump")
             return
         self.do(action)
@@ -860,6 +884,32 @@ class App:
                 pygame.draw.aaline(s, edge, (x + sg * 8, y + 3 + dy * 0.3), (x + sg * 21, y + dy))
             ellipse(s, BLUSH, x + sg * 14, y + 4, 4, 2.5)
 
+    def draw_item(self, s, kind, x, y, sc=1.0, gray=False):
+        """ベル（金色の鐘）と ねむり草（葉っぱと Zz）。gray=True で持っていない表示。"""
+        if kind == "ベル":
+            body, dark = (hexc("#d9d2c5"), hexc("#b8af9f")) if gray else (hexc("#ffcf3f"), hexc("#e09a00"))
+            circle(s, dark, x, y - 15 * sc, 3.2 * sc)
+            dome = arc_pts(x, y + 4 * sc, 10.5 * sc, 16 * sc, 0, 180)
+            poly(s, dark, [(x + 15 * sc, y + 9 * sc)] + [(px + (1 if px > x else -1), py - 1) for px, py in dome]
+                 + [(x - 15 * sc, y + 9 * sc)])
+            poly(s, body, [(x + 13.5 * sc, y + 8 * sc)] + dome + [(x - 13.5 * sc, y + 8 * sc)])
+            ellipse(s, dark, x, y + 9 * sc, 15 * sc, 3.6 * sc)
+            circle(s, dark, x, y + 12.5 * sc, 3.4 * sc)
+            if not gray:
+                ellipse(s, (255, 255, 255, 200), x - 4.5 * sc, y - 4 * sc, 2.2 * sc, 5 * sc)
+        else:
+            leaf, dark = (hexc("#d9d2c5"), hexc("#b8af9f")) if gray else (hexc("#3fb950"), hexc("#1f6f2c"))
+            for ang, ln in ((-35, 17), (0, 20), (35, 17)):
+                a = math.radians(ang - 90)
+                tip = (x + ln * sc * math.cos(a), y + 10 * sc + ln * sc * math.sin(a))
+                mid = (x + ln * 0.5 * sc * math.cos(a), y + 10 * sc + ln * 0.5 * sc * math.sin(a))
+                nx_, ny_ = -math.sin(a) * 5.5 * sc, math.cos(a) * 5.5 * sc
+                pts = [(x, y + 10 * sc), (mid[0] + nx_, mid[1] + ny_), tip, (mid[0] - nx_, mid[1] - ny_)]
+                poly(s, leaf, pts)
+                pygame.draw.aaline(s, dark, (x, y + 10 * sc), tip)
+            if not gray:
+                self.T.draw(s, "z", int(11 * sc) + 2, hexc("#8f7bc8"), (x + 13 * sc, y - 13 * sc), outline=WHITE)
+
     def draw_nest(self, s, x, y):
         ellipse(s, hexc("#a8763a"), x, y + 9, 35, 19)
         ellipse(s, hexc("#c99a5b"), x, y + 9, 33, 17)
@@ -904,7 +954,7 @@ class App:
         s.fill(BG)
         self.T.draw(s, "ひよこのおさんぽ", 26, INK, (BX, 34), anchor="w")
         self.T.draw(s, f"seed {self.seed}", 15, SOFT_INK, (BX + 250, 38), anchor="w", bold=False)
-        rem = hiyoko.HOME_PERIOD - g.turn % hiyoko.HOME_PERIOD           # おうち時間の のこり手数
+        rem = self.home_left(g)                                            # おうち時間の のこり手数
         soon = hiyoko.HOME_START - g.turn % hiyoko.HOME_PERIOD           # おうち時間まで あと何手
         soon_on = hiyoko.HOME_TIME_RULE and not home and not g.done() and 1 <= soon <= 2
         if home and not g.done():
@@ -944,6 +994,20 @@ class App:
             d = math.hypot(x1 - x0, y1 - y0)
             for k in range(1, int(d // 9)):
                 circle(s, hexc("#ffc4d2"), lerp(x0, x1, k * 9 / d), lerp(y0, y1, k * 9 / d) + 12, 2.2)
+
+        if hiyoko.ITEM_RULE and g.item is not None:
+            x, y = self.center(g.item["pos"])
+            bob = 4 * math.sin(now * 4)
+            pulse = 0.5 + 0.5 * math.sin(now * 6)
+            pygame.draw.circle(L, (255, 255, 255, int(90 + 70 * pulse)), (x, y + 2), 26)
+            s.blit(L, (0, 0))
+            L.fill((0, 0, 0, 0))
+            self.shadow(s, x, y + 20, 34)
+            self.draw_item(s, g.item["kind"], x, y + bob - 2, 1.15 if g.item["kind"] == "ベル" else 1.45)
+            life = g.item["life"]
+            self.T.draw(s, g.item["kind"], 11, INK, (x, y + 30), outline=WHITE, bold=True)
+            if life <= 3:
+                self.T.draw(s, f"あと{life}", 12, hexc("#e05a5a"), (x - 18, y - 30), outline=WHITE)
 
         for p, (color, life) in g.chicks.items():
             x, y = self.center(p)
@@ -989,6 +1053,13 @@ class App:
         v = self.vignette.copy()
         v.set_alpha(int(110 * (1 - p)))
         s.blit(v, rect)
+
+    @staticmethod
+    def home_left(g) -> int:
+        """おうち時間が あと何手つづくか（ベルの分もふくむ）。"""
+        real = hiyoko.HOME_PERIOD - g.turn % hiyoko.HOME_PERIOD if (
+            hiyoko.HOME_TIME_RULE and g.turn % hiyoko.HOME_PERIOD >= hiyoko.HOME_START) else 0
+        return max(real, getattr(g, "bell", 0))
 
     def nest_glow(self, L, nx, ny, now, k) -> None:
         """おうち時間の巣：ふくらんだりしぼんだりする光と、回る光の筋。k は強さ。"""
@@ -1070,6 +1141,17 @@ class App:
             self.T.draw(s, "まだ だれも ついてきていないよ", 13, SOFT_INK, (x0 + 18, y + 88), anchor="w", bold=False)
         y += 126
 
+        if hiyoko.ITEM_RULE:
+            card(s, (x0, y, SIDE_W, 50))
+            self.T.draw(s, "もちもの", 14, SOFT_INK, (x0 + 18, y + 25), anchor="w")
+            for i, kind in enumerate(hiyoko.ITEMS):
+                ix = x0 + 112 + i * 108
+                have = g.bag[kind]
+                self.draw_item(s, kind, ix, y + 24, 0.75, gray=have == 0)
+                self.T.draw(s, f"×{have}", 15, INK if have else SOFT_INK, (ix + 16, y + 25), anchor="w")
+                self.T.draw(s, f"[{ITEM_KEY[kind]}]", 11, SOFT_INK, (ix + 44, y + 26), anchor="w", bold=False)
+            y += 62
+
         if hiyoko.CROWD_RULE or hiyoko.SCARE_RULE or hiyoko.MORE_CATS_RULE:
             card(s, (x0, y, SIDE_W, 56))
             if hiyoko.CROWD_RULE:
@@ -1099,6 +1181,8 @@ class App:
         help_lines = ["←↑↓→ / WASD  いどう", "スペース  まつ（動けないとき）"]
         if hiyoko.SCARE_RULE:
             help_lines.append("e  おどかす")
+        if hiyoko.ITEM_RULE:
+            help_lines.append("b  ベル（3手 おうち時間）   z  ねむり草")
         help_lines += ["r やりなおし   n / p  つぎ / まえの seed", "1 2 3  rule / 先読み / mcplan におまかせ",
                        "Esc タイトル   m 音 " + ("オフ" if self.sound.mute else "オン") + "   F11 全画面"]
         self.T.draw(s, "\n".join(help_lines), 12, SOFT_INK, (x0 + 6, y), anchor="nw", bold=False, line_gap=1)
@@ -1252,10 +1336,34 @@ class App:
         if mode == "star":
             self.sound.play("whee", delay=H0)
 
-    def fx_home_start(self) -> None:
+    def fx_get(self, p, kind) -> None:
+        x, y = self.center(p)
+        self.add_fx("ring", 0.45, x=x, y=y, r=56, color=hexc("#7fd17a") if kind == "ねむり草" else HOME_GOLD, width=6)
+        self.add_fx("rise", 1.0, x=x, y=y - 34, text=f"{kind} ゲット！", color=hexc("#ff9f1c"), size=17)
+        for _ in range(10):
+            a = self.fxr.uniform(0, 2 * math.pi)
+            self.add_fx("spark", 0.5, x=x, y=y, vx=math.cos(a) * 160, vy=math.sin(a) * 160, color=hexc("#ffd166"))
+        self.sound.play("get")
+
+    def fx_nap(self) -> None:
+        """ねむり草：ねこの上に もくもく雲と Zzz、庭が少し青くなる。"""
+        for c in self.game.cats:
+            x, y = self.center(c["pos"])
+            self.add_fx("puff", 1.2, x=x, y=y)
+            self.add_fx("rise", 1.4, delay=0.15, x=x, y=y - 36, text="すやぁ…", color=hexc("#8f7bc8"), size=15)
+        self.add_fx("flash", 0.8, color=hexc("#b9b3ff"), alpha=90)
+        self.add_fx("big", 1.3, x=BX + BOARD / 2, y=BY + BOARD - 50, text=f"ねむり草！ ねこが {hiyoko.NAP_LEN}手 ねむる",
+                    color=hexc("#6e5fa8"), size=22)
+        self.sound.play("lullaby")
+
+    def fx_home_start(self, bell=False) -> None:
         """おうち時間の はじまり：金色の帯が庭を横切り、ファンファーレ。"""
         nx, ny = self.center(hiyoko.NEST)
-        self.add_fx("homebanner", 1.9)
+        if bell:
+            self.add_fx("homebanner", 1.9, title="♪ ベルで おうち時間！ ♪",
+                        sub=f"{hiyoko.BELL_LEN}手だけ 巣に帰ると 点が ×2")
+        else:
+            self.add_fx("homebanner", 1.9)
         self.add_fx("flash", 0.4, color=hexc("#ffe58a"), alpha=150)
         self.add_fx("ring", 0.7, delay=0.1, x=nx, y=ny, r=200, color=HOME_GOLD, width=10)
         parts = []
@@ -1343,6 +1451,13 @@ class App:
                 pygame.draw.polygon(L, c, [(x - sz * 1.02, y + sz * 0.05), (x + sz * 1.02, y + sz * 0.05), (x, y + sz * 1.1)])
             elif k == "scatter":
                 self.draw_scatter(s, e, t)
+            elif k == "puff":  # もくもく雲
+                for j in range(7):
+                    a = j * 2 * math.pi / 7 + t
+                    rr = 14 + 26 * ease(min(1, p * 2))
+                    pygame.draw.circle(L, (235, 230, 255, int(200 * (1 - p))),
+                                       (e["x"] + rr * math.cos(a), e["y"] + rr * 0.6 * math.sin(a) - 10 * p),
+                                       16 * (1 - 0.4 * p))
             elif k == "feather":
                 q = ease(min(1, t / 0.35))
                 x = e["x"] + e["vx"] * q + 12 * math.sin(t * 5 + e["ph"])
@@ -1481,8 +1596,9 @@ class App:
         pygame.draw.line(s, WHITE, (band.left, band.bottom - 4), (band.right, band.bottom - 4), 3)
         mx = band.centerx
         pulse = 1 + 0.06 * math.sin(t * 14)
-        self.T.draw(s, "★ おうち時間！ ★", 34, WHITE, (mx, cy - 8), outline=hexc("#e07b00"), ow=4, scale=pulse)
-        self.T.draw(s, "いま 巣に帰ると 点が ×2", 15, hexc("#7a4a00"), (mx, cy + 26))
+        self.T.draw(s, e.get("title", "★ おうち時間！ ★"), 34, WHITE, (mx, cy - 8), outline=hexc("#e07b00"), ow=4,
+                    scale=pulse)
+        self.T.draw(s, e.get("sub", "いま 巣に帰ると 点が ×2"), 15, hexc("#7a4a00"), (mx, cy + 26))
         for sg, c in ((-1, "y"), (1, "w")):  # 帯の上で はしゃぐ ひよこ
             hop = -abs(math.sin(t * 12 + sg)) * 14
             self.draw_chick(s, mx + sg * 205, cy + 2 + hop, c, sc=0.9, face=-sg, shadow=False)

@@ -13,6 +13,10 @@
   B3 おどかす     : 隣のねこを2マス遠ざける（1ゲーム3回まで。1手使う）
   C1 草むら       : 草むらにいる列のひよこは、ねこに見つからない（切られない）
   C2 まいごの時間切れ : まいごのひよこは12〜20手で家に帰ってしまう（別の場所に新しいまいごが出る）
+  D  アイテム     : 10・25・40・55手目に庭のどこかにアイテムが出る（12手で消える）。拾うと持っておけて、
+                    好きなときに1手使って使える（1種類2個まで）。
+                      ベル    : そのあと3手が「おうち時間」になる（本物と重なっても ×4 にはならない）
+                      ねむり草: ねこを全員、そのあと3手 眠らせる
 """
 from api import GameBase
 
@@ -25,6 +29,7 @@ SLEEP_RULE = True      # B2
 SCARE_RULE = False      # B3
 GRASS_RULE = False      # C1
 TIMEOUT_RULE = True     # C2
+ITEM_RULE = True        # D
 
 # ---- 数値 ----
 SIZE = 7
@@ -46,6 +51,12 @@ SCARES = 3
 SCARE_DIST = 2
 N_GRASS = 6
 CHICK_LIFE = (12, 20)
+ITEMS = ("ベル", "ねむり草")   # アイテムの名前が、そのまま「使う」手の名前になる
+ITEM_TURNS = (10, 25, 40, 55)  # この手数になったとき庭にアイテムが出る
+ITEM_LIFE = 12                 # 拾われないと この手数で消える
+ITEM_MAX = 2                   # 1種類あたり持てる数
+BELL_LEN = 3                   # ベル: おうち時間になる手数
+NAP_LEN = 3                    # ねむり草: ねこが眠る手数
 
 MOVES = {"うえ": (-1, 0), "した": (1, 0), "ひだり": (0, -1), "みぎ": (0, 1)}
 
@@ -72,6 +83,9 @@ class Game(GameBase):
         self.crowd_timer = 0
         self.scares = SCARES if SCARE_RULE else 0
         self.grass: set[tuple[int, int]] = set()
+        self.item = None                          # 庭に落ちているアイテム {"pos", "kind", "life"}
+        self.bag = {k: 0 for k in ITEMS}          # 持っているアイテムの数
+        self.bell = 0                             # ベルの おうち時間 のこり手数
         if GRASS_RULE:
             occ = self._occupied()
             free = [(r, c) for r in range(SIZE) for c in range(SIZE) if (r, c) not in occ]
@@ -81,7 +95,10 @@ class Game(GameBase):
 
     # ---------- 補助 ----------
     def _occupied(self) -> set:
-        return {self.hen, NEST, *self.train, *self.chicks, *(c["pos"] for c in self.cats)}
+        occ = {self.hen, NEST, *self.train, *self.chicks, *(c["pos"] for c in self.cats)}
+        if self.item is not None:
+            occ.add(self.item["pos"])
+        return occ
 
     def _spawn_chick(self) -> None:
         occ = self._occupied()
@@ -98,7 +115,7 @@ class Game(GameBase):
 
     def is_home_time(self) -> bool:
         """これから打つ手が「おうち時間」か。"""
-        return HOME_TIME_RULE and self.turn % HOME_PERIOD >= HOME_START
+        return (HOME_TIME_RULE and self.turn % HOME_PERIOD >= HOME_START) or self.bell > 0
 
     def delivery_points(self) -> int:
         """いま巣に帰ったら何点入るか。"""
@@ -126,6 +143,8 @@ class Game(GameBase):
     def _cat_can_enter(self, p, me: int) -> bool:
         if not inside(p) or p == self.hen or p == NEST or p in self.chicks:
             return False
+        if self.item is not None and p == self.item["pos"]:
+            return False  # ねこはアイテムのマスに入らない
         if any(j != me and c["pos"] == p for j, c in enumerate(self.cats)):
             return False
         if GRASS_RULE and p in self.grass and p in self.train:
@@ -144,11 +163,21 @@ class Game(GameBase):
                 acts.append(name)
         if self.scares > 0 and self._adjacent_cats():
             acts.append("おどかす")
+        acts += [k for k in ITEMS if self.bag[k] > 0]
         return acts or ["まつ"]
 
     def step(self, action: str) -> None:
         scared = set()
-        if action == "おどかす":
+        bell_running = self.bell > 0  # この手が ベルのおうち時間か（手の終わりに1減らす）
+        if action in ITEMS:
+            self.bag[action] -= 1
+            if action == "ベル":
+                self.bell = BELL_LEN
+                bell_running = False
+            else:  # ねむり草：この手で1減るので +1 しておく
+                for c in self.cats:
+                    c["sleep"] = max(c["sleep"], NAP_LEN + 1)
+        elif action == "おどかす":
             self.scares -= 1
             for i in self._adjacent_cats():
                 self._push_cat(i)
@@ -167,15 +196,35 @@ class Game(GameBase):
                 self.crowd -= 1
                 self.crowd_timer = 0
 
+        if bell_running:
+            self.bell -= 1
+        if self.item is not None:
+            self.item["life"] -= 1
+            if self.item["life"] <= 0:
+                self.item = None
+
         self.turn += 1
         if MORE_CATS_RULE and self.turn in CAT_ADD_TURNS:
             self._add_cat()
+        if ITEM_RULE and self.turn in ITEM_TURNS:
+            self._spawn_item()
+
+    def _spawn_item(self) -> None:
+        occ = self._occupied()
+        free = [(r, c) for r in range(SIZE) for c in range(SIZE)
+                if (r, c) not in occ and dist((r, c), self.hen) >= 2]
+        if free:
+            self.item = {"pos": self.rng.choice(free), "kind": self.rng.choice(ITEMS), "life": ITEM_LIFE}
 
     def _move_hen(self, action: str) -> None:
         dr, dc = MOVES[action]
         old = self.hen
         new = (old[0] + dr, old[1] + dc)
         self.hen = new
+        if self.item is not None and new == self.item["pos"]:
+            kind = self.item["kind"]
+            self.bag[kind] = min(ITEM_MAX, self.bag[kind] + 1)
+            self.item = None
         if new in self.chicks:
             color, _ = self.chicks.pop(new)
             self.train = [old] + self.train
@@ -266,6 +315,8 @@ class Game(GameBase):
             return "@"
         if p in self.grass:
             return '"'
+        if self.item is not None and p == self.item["pos"]:
+            return "!" if self.item["kind"] == "ベル" else "*"
         return "."
 
     def render(self) -> str:
@@ -273,7 +324,7 @@ class Game(GameBase):
         for r in range(SIZE):
             rows.append(" " + " ".join(self.symbol((r, c)) for c in range(SIZE)))
         rows.append(" N=にわとり Y/W/B=ついてくるひよこ y/w/b=まいご X=ねこ z=ねむりねこ @=巣"
-                    + (' "=草むら' if GRASS_RULE else ""))
+                    + (' "=草むら' if GRASS_RULE else "") + (" !=ベル *=ねむり草" if ITEM_RULE else ""))
         home = "  ★おうち時間（×2）" if self.is_home_time() else ""
         rows.append(f" 得点 {self.points}  つれている {len(self.train)}羽 {''.join(self.train_colors).upper()}"
                     f"  いま帰ると +{self.delivery_points()}{home}")
@@ -284,5 +335,9 @@ class Game(GameBase):
             info += f"  おどかす のこり {self.scares}"
         if MORE_CATS_RULE:
             info += f"  ねこ {len(self.cats)}匹"
+        if ITEM_RULE:
+            info += f"  もちもの ベル{self.bag['ベル']} ねむり草{self.bag['ねむり草']}"
+            if self.bell:
+                info += f"（ベル あと{self.bell}手）"
         rows.append(info)
         return "\n".join(rows)
