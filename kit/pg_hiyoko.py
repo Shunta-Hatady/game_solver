@@ -229,6 +229,16 @@ class Sound:
             "cut": S([(220, 110, 0.35)], 0.22, "saw"),
             "meow": S([(520, 760, 0.12), (760, 430, 0.30)], 0.16, "tri", vibrato=7),
             "bump": S([(160, 120, 0.05)], 0.18, "tri"),
+            # 飛び散り（コミカル）
+            "boing": S([(170, 520, 0.11), (520, 240, 0.16)], 0.22, "tri", vibrato=14),
+            "whee": S([(420, 1700, 0.5)], 0.13, "tri", vibrato=9),
+            "kira": S([(n(96), n(96), 0.05), (n(100), n(100), 0.05), (n(103), n(103), 0.2)], 0.11, "square"),
+            # おうち時間
+            "soon": S([(n(81), n(81), 0.07), (0, 0, 0.05), (n(81), n(81), 0.07)], 0.1, "tri"),
+            "home": S([(n(79), n(79), 0.08), (n(79), n(79), 0.08), (n(84), n(84), 0.08), (n(88), n(88), 0.08),
+                       (n(91), n(91), 0.08), (n(96), n(96), 0.45)], 0.16, "square"),
+            "homeend": S([(n(72), n(67), 0.16), (n(67), n(60), 0.4)], 0.15, "tri", vibrato=5),
+            "stamp": S([(150, 55, 0.2)], 0.3, "square"),
             "end": S([(n(72), n(72), 0.12), (n(76), n(76), 0.12), (n(79), n(79), 0.12), (n(84), n(84), 0.35)],
                      0.16, "tri"),
         }
@@ -480,9 +490,19 @@ class App:
         prev_cats = [old["cats"][i] if i < len(old["cats"]) else c["pos"] for i, c in enumerate(g.cats)]
         self.anim = ({"hen": old["hen"], "train": prev_train, "cats": prev_cats}, time.perf_counter())
 
+        was_home = old["pre"].is_home_time()  # 巣に入った手が おうち時間だったか
+        now_home = g.is_home_time()
+        if not g.done() and hiyoko.HOME_TIME_RULE:
+            if now_home and not was_home:
+                self.fx_home_start()
+            elif was_home and not now_home:
+                self.fx_home_end(delay=1.4 if delivered else 0.0)
+            elif hiyoko.HOME_START - g.turn % hiyoko.HOME_PERIOD == 2:
+                self.sound.play("soon")
+
         if delivered:
             self.msg = f"おかえり！ +{gained} 点"
-            self.fx_deliver(gained, old["breakdown"], moved, moved_colors)
+            self.fx_deliver(gained, old["breakdown"], moved, moved_colors, home=was_home)
         elif cut:
             keep = len(g.train)
             pre = old["pre"]
@@ -732,7 +752,16 @@ class App:
         pygame.display.flip()
 
     # ================= キャラクター =================
-    def draw_chick(self, s, x, y, color, sc=1.0, lost=False, num=None, face=1, sleepy=False, shadow=True):
+    def draw_chick_spin(self, s, x, y, color, sc, face, angle, dizzy=False):
+        """くるくる回るひよこ（いったん別の絵に描いてから回す）。"""
+        size = int(110 * sc) + 8
+        tmp = pygame.Surface((size, size), pygame.SRCALPHA)
+        self.draw_chick(tmp, size / 2, size / 2, color, sc=sc, face=face, shadow=False, dizzy=dizzy)
+        img = pygame.transform.rotate(tmp, angle)
+        s.blit(img, img.get_rect(center=(x, y)))
+
+    def draw_chick(self, s, x, y, color, sc=1.0, lost=False, num=None, face=1, sleepy=False, shadow=True,
+                   dizzy=False):
         body, edge = CHICK[color]
         r = 17 * sc
         if shadow:
@@ -751,6 +780,10 @@ class App:
             zy = y - r * 1.15 - 3 * ((self.frame // 30) % 2)
             pygame.draw.lines(s, hexc("#8f7bc8"), False, [(x + r * 0.6, zy), (x + r * 0.95, zy),
                                                          (x + r * 0.6, zy + r * 0.35), (x + r * 0.95, zy + r * 0.35)], 2)
+        elif dizzy:  # 目が「×」
+            ey, d, w = y - r * 0.32, 3.4 * sc, max(1, int(round(1.8 * sc)))
+            pygame.draw.line(s, INK, (ex - d, ey - d), (ex + d, ey + d), w)
+            pygame.draw.line(s, INK, (ex - d, ey + d), (ex + d, ey - d), w)
         else:
             ellipse(s, INK, ex, y - r * 0.32, 2.8 * sc, 3.2 * sc)
             circle(s, WHITE, ex + 0.8 * sc - face * 0.5, y - r * 0.32 - 1.2 * sc, 1.1 * sc)
@@ -871,15 +904,35 @@ class App:
         s.fill(BG)
         self.T.draw(s, "ひよこのおさんぽ", 26, INK, (BX, 34), anchor="w")
         self.T.draw(s, f"seed {self.seed}", 15, SOFT_INK, (BX + 250, 38), anchor="w", bold=False)
-        if home:
-            bounce = 3 * abs(math.sin(now * 4))
-            r = pygame.Rect(BX + BOARD - 150, 16 - bounce, 150, 36)
-            rrect(s, HOME_GOLD, r, 18)
-            self.T.draw(s, "★ おうち時間 ×2", 15, WHITE, r.center)
+        rem = hiyoko.HOME_PERIOD - g.turn % hiyoko.HOME_PERIOD           # おうち時間の のこり手数
+        soon = hiyoko.HOME_START - g.turn % hiyoko.HOME_PERIOD           # おうち時間まで あと何手
+        soon_on = hiyoko.HOME_TIME_RULE and not home and not g.done() and 1 <= soon <= 2
+        if home and not g.done():
+            last = rem == 1
+            bounce = (6 if last else 3) * abs(math.sin(now * (9 if last else 4)))
+            r = pygame.Rect(BX + BOARD - 215, 16 - bounce, 215, 36)
+            blink = last and int(now * 6) % 2 == 0
+            rrect(s, RED if blink else HOME_GOLD, r, 18)
+            self.T.draw(s, "★ ラスト1手！ ×2" if last else f"★ おうち時間 ×2  あと{rem}手", 15, WHITE, r.center)
+        elif soon_on:
+            r = pygame.Rect(BX + BOARD - 215, 16, 215, 36)
+            on = int(now * 3) % 2 == 0
+            rrect(s, hexc("#fff3cc") if on else BG, r, 18)
+            rrect(s, HOME_GOLD, r, 18, 2)
+            self.T.draw(s, f"もうすぐ おうち時間！ あと{soon}手", 14, hexc("#e08a00"), r.center)
 
         s.blit(self.boards[home], (BX - 10, BY - 10))
         nx, ny = self.center(hiyoko.NEST)
+        if (home and not g.done()) or soon_on:  # 巣が光る（予告のときは うっすら）
+            self.nest_glow(L, nx, ny, now, 1.0 if home else 0.35)
+            s.blit(L, (0, 0))
+            L.fill((0, 0, 0, 0))
         self.draw_nest(s, nx, ny)
+        if home and not g.done():  # 巣の上で はねる矢印と のこり手数
+            bob = 6 * abs(math.sin(now * 6))
+            col = RED if rem == 1 else hexc("#ff9f1c")
+            self.T.draw(s, "ラスト1手！" if rem == 1 else f"あと{rem}手", 13, col, (nx, ny - 66 - bob), outline=WHITE)
+            self.T.draw(s, "▼", 18, col, (nx, ny - 46 - bob), outline=WHITE)
         self.draw_fx(s, "under", now)   # 光の輪と後光は キャラの下
         s.blit(L, (0, 0))
         L.fill((0, 0, 0, 0))
@@ -910,8 +963,14 @@ class App:
             self.draw_cat(s, x, y, cat["sleep"], smug=now < self.smug_until)
 
         self.draw_cut_filter(s, now)
+        s.set_clip(pygame.Rect(BX - 10, BY - 10, BOARD + 20, BOARD + 20))  # 飛び散るひよこは庭の外に出たら見えない
+        self.draw_fx(s, "board", now)
+        s.set_clip(None)
         self.draw_fx(s, "over", now)
         s.blit(L, (0, 0))
+        s.set_clip(pygame.Rect(BX - 10, BY - 10, BOARD + 20, BOARD + 20))
+        self.draw_fx(s, "banner", now)  # おうち時間の帯は 紙ふぶきより上
+        s.set_clip(None)
         self.draw_fx(s, "top", now)
         self.timeline(s)
         self.side(s, now)
@@ -921,19 +980,28 @@ class App:
             self.result_panel(s)
 
     def draw_cut_filter(self, s, now) -> None:
-        """取られた瞬間、盤が一瞬だけ白黒になって赤くにじむ。"""
+        """取られた瞬間、盤のふちが うっすら赤くにじむ（コミカル寄りなので弱め）。"""
         e = next((e for e in self.fx if e["kind"] == "cutfilter" and now >= e["t0"]), None)
         if e is None:
             return
         p = (now - e["t0"]) / e["dur"]
         rect = pygame.Rect(BX - 10, BY - 10, BOARD + 20, BOARD + 20)
-        if p < 0.45:
-            gray = pygame.transform.grayscale(s.subsurface(rect))
-            gray.set_alpha(int(255 * (1 - p / 0.45)))
-            s.blit(gray, rect)
         v = self.vignette.copy()
-        v.set_alpha(int(255 * (1 - p)))
+        v.set_alpha(int(110 * (1 - p)))
         s.blit(v, rect)
+
+    def nest_glow(self, L, nx, ny, now, k) -> None:
+        """おうち時間の巣：ふくらんだりしぼんだりする光と、回る光の筋。k は強さ。"""
+        pulse = 0.6 + 0.4 * math.sin(now * 5)
+        for i in range(6):
+            a = int((70 - 10 * i) * pulse * k)
+            pygame.draw.circle(L, (255, 150, 30, a), (nx, ny + 6), 34 + i * 11)
+        Ln = 120 + 12 * math.sin(now * 3)
+        for i in range(10):
+            ang = i * math.pi / 5 + now * 0.9
+            pygame.draw.polygon(L, (255, 255, 255, int(120 * k)), [
+                (nx, ny), (nx + Ln * math.cos(ang - 0.07), ny + Ln * math.sin(ang - 0.07)),
+                (nx + Ln * math.cos(ang + 0.07), ny + Ln * math.sin(ang + 0.07))])
 
     def timeline(self, s) -> None:
         g = self.game
@@ -1072,7 +1140,7 @@ class App:
             self.add_fx("spark", 0.4, x=x, y=y, vx=math.cos(a) * 120, vy=math.sin(a) * 120, color=hexc("#ffd166"))
         self.sound.play("pick")
 
-    def fx_deliver(self, gained, rows, moved, colors) -> None:
+    def fx_deliver(self, gained, rows, moved, colors, home=False) -> None:
         nx, ny = self.center(hiyoko.NEST)
         _, word, color, n_conf, n_ring, rays, shake, zoom, fan = next(t for t in self.TIERS if gained >= t[0])
         hop = 0.07
@@ -1089,6 +1157,18 @@ class App:
             for i in range(len(rows)):
                 self.sound.play("tick", delay=0.1 + i * step)
             self.sound.play("total", delay=0.1 + len(rows) * step)
+            hi = next((i for i, r in enumerate(rows) if "おうち時間" in r), None)
+            if home and hi is not None:  # 「×2」のハンコを ドン！と押す
+                at = 0.1 + hi * step + 0.05
+                self.add_fx("stamp", 1.0 + step * len(rows) + 0.9 - hi * step, delay=at,
+                            x=BX + BOARD / 2 + 128, y=BY + 14 + 24 + 28 * hi)
+                self.add_fx("shake", 0.25, delay=at + 0.1, amp=5)
+                self.sound.play("stamp", delay=at + 0.08)
+        if home:  # おうち時間に帰ったら いつもより派手に
+            rays = True
+            n_ring += 1
+            n_conf += 50
+            zoom = max(zoom, 0.03)
         for k in range(n_ring):
             self.add_fx("ring", 0.8, delay=land + k * 0.12, x=nx, y=ny, r=150 + 40 * k, color=color, width=10)
         if rays:
@@ -1112,29 +1192,85 @@ class App:
                         color=self.fxr.choice([ROSE, PINK, HOME_GOLD]))
         self.sound.play(f"fan{fan}", delay=land)
 
+    HOLD = 0.13  # 飛び散る前に ぴたっと止まる時間（ヒットストップ）
+    GRAV = 1500  # 飛び散るひよこの重力（px/秒²）
+
     def fx_cut(self, positions, colors, lost, full, loss) -> None:
-        g = self.game
-        self.smug_until = time.perf_counter() + 1.5
-        cats = [c["pos"] for c in g.cats]
-        for p, c in zip(positions, colors):
+        """ねこに切られた：ポカッ！→ ひよこが ぽーんと飛び散る（コミカル寄り）。
+        逃げた羽数で大きさが変わる。1〜2羽: ぴよっと跳ねる / 3〜4羽: 飛んで はねて 走り去る / 5羽以上: お空の星に。"""
+        self.smug_until = time.perf_counter() + 1.6
+        mode = "hop" if lost <= 2 else "fly" if lost <= 4 else "star"
+        cx, cy = self.center(positions[0])  # 切られたところ
+        self.add_fx("impact", 0.42, x=cx, y=cy)
+        G, H0 = self.GRAV, self.HOLD
+        n = len(positions)
+        for i, (p, c) in enumerate(zip(positions, colors)):
             x, y = self.center(p)
-            cat = min(cats, key=lambda q: hiyoko.dist(p, q))
-            cx, cy = self.center(cat)
-            dx, dy = x - cx, y - cy
-            n = math.hypot(dx, dy) or 1
-            self.add_fx("flee", 1.1, x=x, y=y, dx=dx / n + self.fxr.uniform(-0.4, 0.4), dy=dy / n, color=c)
-        self.add_fx("shake", 0.55, amp=min(18, 6 + loss * 0.3))
-        self.add_fx("cutfilter", 0.9)
+            side = -1 if i % 2 == 0 else 1  # 左右に だいたい半分ずつ
+            if mode == "star":
+                tx = min(BX + BOARD - 30, max(BX + 30, x + side * self.fxr.uniform(40, 200)))
+                ty = BY + self.fxr.uniform(18, 80)
+                fly = 0.7 + 0.25 * i / max(1, n - 1)
+                self.add_fx("scatter", H0 + fly, mode=mode, x0=x, y0=y, tx=tx, ty=ty, fly=fly, color=c,
+                            spin=side * self.fxr.uniform(500, 800), face=side)
+                self.add_fx("twinkle", 0.75, delay=H0 + fly, x=tx, y=ty, first=(i == 0))
+                if i in (0, n - 1):
+                    self.sound.play("kira", delay=H0 + fly)
+                continue
+            big = mode == "fly"
+            vx = side * self.fxr.uniform(150, 300) if big else side * self.fxr.uniform(70, 150)
+            vy = -self.fxr.uniform(480, 640) if big else -self.fxr.uniform(280, 360)
+            drop = self.fxr.uniform(6, 22)  # 着地は少し下（前後に散らばって見える）
+            t1 = (-vy + math.sqrt(vy * vy + 2 * G * drop)) / G
+            vb = -0.38 * (vy + G * t1) if big else 0.0  # 1回だけ ぽよんと はねる
+            t2 = -2 * vb / G
+            self.add_fx("scatter", H0 + t1 + t2 + 1.5, mode=mode, x0=x, y0=y, vx=vx, vy=vy, drop=drop,
+                        t1=t1, vb=vb, t2=t2, color=c, spin=side * self.fxr.uniform(540, 900), face=side,
+                        talk=(i == 0))
+        for _ in range(min(16, 3 * lost)):  # 羽根が ふわふわ舞う
+            col = self.fxr.choice(colors)
+            self.add_fx("feather", self.fxr.uniform(1.5, 2.1), delay=H0, x=cx, y=cy,
+                        vx=self.fxr.uniform(-75, 75), up=self.fxr.uniform(40, 95), ph=self.fxr.uniform(0, 6.3),
+                        color=col)
+        self.add_fx("shake", 0.4, delay=0.02, amp=min(9, 3 + lost * 1.2))
+        self.add_fx("cutfilter", 0.6)
         bx, by = BX + BOARD / 2, BY + BOARD / 2
-        self.add_fx("big", 1.5, x=bx, y=by - 44, text="にゃーん！！", color=hexc("#8e44ad"), size=40, jitter=True)
-        self.add_fx("big", 1.5, delay=0.12, x=bx, y=by + 8, text=f"{lost}羽 にげた…  −{loss}点ぶん", color=RED,
-                    size=22, jitter=True)
-        if loss >= 15:
-            self.add_fx("big", 1.4, delay=0.35, x=bx, y=by + 46, text=f"あと少しで +{full} 点 だったのに…",
+        word = {"hop": "ぴよっ！？", "fly": "ぴよーーっ！！", "star": "ぴよよよ〜ん！！！"}[mode]
+        self.add_fx("big", 1.5, delay=H0, x=bx, y=by - 44, text=word, color=hexc("#ff7a1a"),
+                    size={"hop": 32, "fly": 40, "star": 46}[mode], jitter=True)
+        self.add_fx("big", 1.5, delay=H0 + 0.12, x=bx, y=by + 8, text=f"{lost}羽 とんでった…  −{loss}点ぶん",
+                    color=RED, size=22, jitter=True)
+        if mode == "star":
+            self.add_fx("big", 1.4, delay=H0 + 0.9, x=bx, y=by + 46, text="おそらの 星に なっちゃった…☆",
+                        color=hexc("#6c5b7b"), size=16)
+        elif loss >= 15:
+            self.add_fx("big", 1.4, delay=H0 + 0.35, x=bx, y=by + 46, text=f"あと少しで +{full} 点 だったのに…",
                         color=hexc("#6c5b7b"), size=16)
         self.add_fx("lostcard", 1.6, before=full)
-        self.sound.play("cut")
-        self.sound.play("meow", delay=0.12)
+        self.sound.play("boing")
+        self.sound.play("meow", delay=0.16)
+        if mode == "star":
+            self.sound.play("whee", delay=H0)
+
+    def fx_home_start(self) -> None:
+        """おうち時間の はじまり：金色の帯が庭を横切り、ファンファーレ。"""
+        nx, ny = self.center(hiyoko.NEST)
+        self.add_fx("homebanner", 1.9)
+        self.add_fx("flash", 0.4, color=hexc("#ffe58a"), alpha=150)
+        self.add_fx("ring", 0.7, delay=0.1, x=nx, y=ny, r=200, color=HOME_GOLD, width=10)
+        parts = []
+        for _ in range(60):
+            ang = self.fxr.uniform(-math.pi, 0)
+            sp = self.fxr.uniform(200, 520)
+            parts.append((math.cos(ang) * sp, math.sin(ang) * sp - 120,
+                          self.fxr.choice([HOME_GOLD, hexc("#ffd166"), WHITE, hexc("#ff9f1c")]),
+                          self.fxr.uniform(-12, 12), self.fxr.random() < 0.3, self.fxr.random() < 0.4))
+        self.add_fx("confetti", 1.8, delay=0.1, x=nx, y=ny, parts=parts)
+        self.sound.play("home")
+
+    def fx_home_end(self, delay=0.0) -> None:
+        self.add_fx("homeend", 1.5, delay=delay)
+        self.sound.play("homeend", delay=delay)
 
     def draw_fx(self, s, layer, now) -> None:
         """layer: under（キャラの下） / over（キャラの上・半透明の層） / top（いちばん上の文字）"""
@@ -1143,7 +1279,9 @@ class App:
             if now < e["t0"]:
                 continue
             k = e["kind"]
-            want = "under" if k in ("ring", "rays") else "top" if k in ("big", "breakdown", "rise") else "over"
+            want = ("under" if k in ("ring", "rays") else
+                    "top" if k in ("big", "breakdown", "rise", "impact", "twinkle", "homeend", "stamp") else
+                    "board" if k == "scatter" else "banner" if k == "homebanner" else "over")
             if want != layer:
                 continue
             p = min(1.0, (now - e["t0"]) / e["dur"])
@@ -1203,23 +1341,59 @@ class App:
                 pygame.draw.circle(L, c, (x - sz * 0.5, y - sz * 0.1), sz * 0.55)
                 pygame.draw.circle(L, c, (x + sz * 0.5, y - sz * 0.1), sz * 0.55)
                 pygame.draw.polygon(L, c, [(x - sz * 1.02, y + sz * 0.05), (x + sz * 1.02, y + sz * 0.05), (x, y + sz * 1.1)])
-            elif k == "flee":
-                d = 200 * ease(p)
-                x = e["x"] + e["dx"] * d
-                y = e["y"] + e["dy"] * d - 60 * math.sin(math.pi * min(1, p * 1.4)) + 6 * math.sin(t * 40)
-                sc = 0.9 * (1 - 0.5 * p)
-                face = 1 if e["dx"] >= 0 else -1
-                for j in range(3):
-                    lx = x - face * (24 + j * 9)
-                    pygame.draw.line(L, (200, 184, 166, int(220 * (1 - p))), (lx, y - 8 + j * 8),
-                                     (lx - face * 14, y - 8 + j * 8), 3)
-                self.draw_chick(s, x, y, e["color"], sc=sc, face=face, shadow=False)
-                ex = x + face * 17 * sc * 0.3
-                for j in range(2):
-                    ty = y - 2 + ((t * 9 + j * 0.5) % 1) * 18
-                    ellipse(s, hexc("#6ec6ff"), ex, ty, 2.6, 3.6)
-                if p < 0.7:
-                    self.T.draw(s, "ピィ〜！", 14, hexc("#2c7be5"), (x, y - 32), outline=WHITE)
+            elif k == "scatter":
+                self.draw_scatter(s, e, t)
+            elif k == "feather":
+                q = ease(min(1, t / 0.35))
+                x = e["x"] + e["vx"] * q + 12 * math.sin(t * 5 + e["ph"])
+                y = e["y"] - e["up"] * q + 42 * max(0, t - 0.35)
+                a = 0.7 * math.sin(t * 5 + e["ph"])
+                alpha = int(255 * min(1, 3.3 * (1 - p)))
+                body, edge = CHICK[e["color"]]
+                pts = [(x + 8 * math.cos(u) * math.cos(a) - 3 * math.sin(u) * math.sin(a),
+                        y + 8 * math.cos(u) * math.sin(a) + 3 * math.sin(u) * math.cos(a))
+                       for u in (j * math.pi / 6 for j in range(12))]
+                pygame.draw.polygon(L, body[:3] + (alpha,), pts)
+                pygame.draw.polygon(L, edge[:3] + (alpha,), pts, 1)
+            elif k == "impact":  # マンガの「ポカッ！」
+                R = 50 * (back_out(min(1, t / 0.1)) if t < 0.1 else 1.0) * (1 - 0.6 * max(0, p - 0.6) / 0.4)
+                R = max(1.0, R)
+                pts = [(e["x"] + (R if j % 2 == 0 else R * 0.55) * math.cos(j * math.pi / 8 + 0.2),
+                        e["y"] + (R if j % 2 == 0 else R * 0.55) * math.sin(j * math.pi / 8 + 0.2)) for j in range(16)]
+                pygame.draw.polygon(s, hexc("#ff9f1c"), [(x + (x - e["x"]) * 0.12, y + (y - e["y"]) * 0.12)
+                                                          for x, y in pts])
+                pygame.draw.polygon(s, hexc("#ffe066"), pts)
+                self.T.draw(s, "ポカッ！", 17, RED, (e["x"], e["y"]), outline=WHITE, scale=max(0.05, R / 50))
+            elif k == "twinkle":  # お空の星：キラーン☆
+                R = 26 * math.sin(math.pi * p)
+                x, y = e["x"], e["y"]
+                for rr, col in ((R, hexc("#ffd166")), (R * 0.55, WHITE)):
+                    q = rr * 0.22
+                    pygame.draw.polygon(s, col, [(x, y - rr), (x + q, y - q), (x + rr, y), (x + q, y + q),
+                                                 (x, y + rr), (x - q, y + q), (x - rr, y), (x - q, y - q)])
+                if e["first"]:
+                    self.T.draw(s, "キラーン☆", 16, hexc("#ff9f1c"), (x, y + 30), outline=WHITE,
+                                alpha=int(255 * min(1, 3 * (1 - p))))
+            elif k == "homebanner":
+                self.draw_home_banner(s, e, t)
+            elif k == "homeend":  # しぼんで沈む「おわり…」
+                sc = 1.0 - 0.3 * p
+                self.T.draw(s, "おうち時間 おわり…", 26, hexc("#b08a5a"), (BX + BOARD / 2, BY + 70 + 30 * ease(p)),
+                            outline=WHITE, ow=3, scale=sc, alpha=int(255 * min(1, 3 * (1 - p))))
+            elif k == "stamp":  # 「×2」のハンコ
+                sc = 2.6 - 1.6 * ease(min(1, t / 0.12))
+                if "img" not in e:
+                    img = pygame.Surface((76, 76), pygame.SRCALPHA)
+                    red = hexc("#e8453c")
+                    circle(img, red, 38, 38, 34)
+                    circle(img, hexc("#fffdf5"), 38, 38, 29)
+                    pygame.draw.circle(img, red, (38, 38), 26, 2)
+                    self.T.draw(img, "×2", 26, red, (38, 34))
+                    self.T.draw(img, "おうち", 9, red, (38, 56))
+                    e["img"] = img
+                img = pygame.transform.rotozoom(e["img"], 14, sc)
+                img.set_alpha(int(255 * min(1, (1 - p) / 0.15)))
+                s.blit(img, img.get_rect(center=(e["x"], e["y"])))
             elif k == "rise":
                 self.T.draw(s, e["text"], e["size"], e["color"], (e["x"], e["y"] - 44 * ease(p)), outline=WHITE,
                             alpha=int(255 * min(1, 3 * (1 - p))))
@@ -1237,6 +1411,81 @@ class App:
             x += 5 * math.sin(t * 70) * (1 - p)
         alpha = int(255 * min(1, (1 - p) / 0.2))
         self.T.draw(s, e["text"], e["size"], e["color"], (x, y), outline=WHITE, ow=3, scale=sc, alpha=alpha)
+
+    def draw_scatter(self, s, e, t) -> None:
+        """飛び散るひよこ 1羽。ぴたっと止まる → 放物線で飛ぶ（×目でくるくる） → ぽよんと はねる → 走り去る。"""
+        col, face = e["color"], e["face"]
+        if t < self.HOLD:  # ヒットストップ：その場で ぶるぶる
+            self.draw_chick(s, e["x0"] + 3 * math.sin(t * 120), e["y0"], col, sc=0.95, face=face, shadow=False,
+                            dizzy=True)
+            return
+        t -= self.HOLD
+        if e["mode"] == "star":
+            q = ease(min(1, t / e["fly"]))
+            x = lerp(e["x0"], e["tx"], q)
+            y = lerp(e["y0"], e["ty"], q) - 110 * math.sin(math.pi * q)
+            self.draw_chick_spin(s, x, y, col, 0.9 * (1 - 0.85 * q), face, e["spin"] * t, dizzy=True)
+            return
+        G = self.GRAV
+        vx, t1, t2 = e["vx"], e["t1"], e["t2"]
+        if t < t1:  # 飛んでいる
+            x, y = e["x0"] + vx * t, e["y0"] + e["vy"] * t + G * t * t / 2
+            self.draw_chick_spin(s, x, y, col, 0.9, face, e["spin"] * t, dizzy=True)
+            if e["talk"]:
+                self.T.draw(s, "ぴよっ!?", 13, hexc("#2c7be5"), (x, y - 34), outline=WHITE)
+            return
+        xl, yl = e["x0"] + vx * t1, e["y0"] + e["drop"]
+        t -= t1
+        if t < t2:  # ぽよん
+            x, y = xl + vx * 0.5 * t, yl + e["vb"] * t + G * t * t / 2
+            self.draw_chick_spin(s, x, y, col, 0.9, face, 25 * math.sin(t * 30) * face, dizzy=True)
+            return
+        x0r = xl + vx * 0.5 * t2
+        t -= t2
+        # 走り去る（足をバタバタ、汗が飛ぶ）
+        x = x0r + face * 430 * max(0.0, t - 0.12)
+        y = yl - 5 * abs(math.sin(t * 26))
+        if t < 0.12:  # 着地のあと 目を回して ちょっとだけ止まる
+            self.draw_chick(s, x0r, yl, col, sc=0.9 * (1 + 0.15 * (1 - t / 0.12)), face=face, shadow=False,
+                            dizzy=True)
+            return
+        for j in range(3):
+            lx = x - face * (22 + j * 8)
+            pygame.draw.line(s, (200, 184, 166), (lx, y - 7 + j * 7), (lx - face * 12, y - 7 + j * 7), 2)
+        self.draw_chick(s, x, y, col, sc=0.9, face=face, shadow=False)
+        ex = x - face * 10
+        for j in range(2):
+            ty = y - 14 - ((t * 7 + j * 0.5) % 1) * 14
+            ellipse(s, hexc("#6ec6ff"), ex - face * j * 6, ty, 2.6, 3.6)
+        if e["talk"]:
+            self.T.draw(s, "ピィ〜！", 14, hexc("#2c7be5"), (x, y - 32), outline=WHITE)
+
+    def draw_home_banner(self, s, e, t) -> None:
+        """金色の帯が左から すべりこみ、少し止まって、右へ抜けていく。"""
+        d = e["dur"]
+        if t < 0.35:
+            off = -(BOARD + 40) * (1 - back_out(t / 0.35))
+        elif t > d - 0.35:
+            off = (BOARD + 40) * ease((t - (d - 0.35)) / 0.35)
+        else:
+            off = 0
+        cy = BY + BOARD / 2 - 70
+        band = pygame.Rect(BX - 10 + off, cy - 42, BOARD + 20, 84)
+        pygame.draw.rect(s, hexc("#ffcf4d"), band.inflate(0, 14))
+        pygame.draw.rect(s, HOME_GOLD, band)
+        for j in range(12):  # 斜めのしま
+            x = band.left + j * 50 + (t * 80) % 50
+            pygame.draw.polygon(s, hexc("#ffc23d"), [(x, band.top), (x + 20, band.top), (x - 10, band.bottom),
+                                                     (x - 30, band.bottom)])
+        pygame.draw.line(s, WHITE, (band.left, band.top + 4), (band.right, band.top + 4), 3)
+        pygame.draw.line(s, WHITE, (band.left, band.bottom - 4), (band.right, band.bottom - 4), 3)
+        mx = band.centerx
+        pulse = 1 + 0.06 * math.sin(t * 14)
+        self.T.draw(s, "★ おうち時間！ ★", 34, WHITE, (mx, cy - 8), outline=hexc("#e07b00"), ow=4, scale=pulse)
+        self.T.draw(s, "いま 巣に帰ると 点が ×2", 15, hexc("#7a4a00"), (mx, cy + 26))
+        for sg, c in ((-1, "y"), (1, "w")):  # 帯の上で はしゃぐ ひよこ
+            hop = -abs(math.sin(t * 12 + sg)) * 14
+            self.draw_chick(s, mx + sg * 205, cy + 2 + hop, c, sc=0.9, face=-sg, shadow=False)
 
     def draw_breakdown(self, s, e, p, t) -> None:
         rows, step = e["rows"], e["step"]
