@@ -7,6 +7,7 @@ uv run python kit/pg_hiyoko.py [--seed 0] [--mute]
   r : 同じ seed で最初から   n / p : 次 / 前の seed   Esc : タイトルへ
   1 / 2 / 3 : ソルバー（rule / lookahead / mcplan）に続きを打たせる   0 : 自分で打つ
   m : 音を消す / 出す   F11 : 全画面
+  F9 : 録画の開始 / 停止（--record DIR を付けたとき。押すたびに DIR/clip1, clip2 … に 30コマ/秒の PNG を保存）
 
 ゲームの中身は games/hiyoko.py をそのまま使うので、seed とルールは arena.py と同じ。
 画面の飾り・エフェクト・効果音はゲームの乱数を使わない（ゲームの再現性に影響しない）。
@@ -19,6 +20,8 @@ import random
 import subprocess
 import time
 import multiprocessing
+import queue
+import threading
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -361,8 +364,9 @@ class App:
     CONFETTI = [hexc(c) for c in ("#ff6b8b", "#ffd166", "#06d6a0", "#4cc9f0", "#b388eb", "#ff9f1c", "#ffffff")]
     PAGES = 3
 
-    def __init__(self, seed: int, mute: bool):
+    def __init__(self, seed: int, mute: bool, record: str | None = None):
         pygame.init()
+        self.rec = Recorder(record) if record else None
         pygame.display.set_caption("ひよこのおさんぽ")
         try:
             self.screen = pygame.display.set_mode((W, H), pygame.SCALED, vsync=1)
@@ -606,6 +610,9 @@ class App:
         if k == pygame.K_F11:
             pygame.display.toggle_fullscreen()
             return
+        if k == pygame.K_F9 and self.rec:
+            self.rec.toggle()
+            return
         if k == pygame.K_m:
             self.sound.mute = not self.sound.mute
             return
@@ -725,6 +732,8 @@ class App:
             self.render()
             self.clock.tick(FPS)
         self.pool.shutdown(wait=False, cancel_futures=True)
+        if self.rec:
+            self.rec.close()
         pygame.quit()
 
     def update(self) -> None:
@@ -773,6 +782,10 @@ class App:
             self.screen.blit(img, img.get_rect(center=(W / 2 + ox, H / 2 + oy)))
         else:
             self.screen.blit(s, (ox, oy))
+        if self.rec:
+            self.rec.capture(self.screen)
+            if self.rec.on and self.frame // 20 % 2 == 0:  # 録画中のしるし（動画には写らない）
+                pygame.draw.circle(self.screen, (230, 40, 40), (W - 16, 16), 7)
         pygame.display.flip()
 
     # ================= キャラクター =================
@@ -1802,12 +1815,67 @@ class App:
             self.bullet(s, x, y + 124 + i * 40, t, xr - x - 20)
 
 
+class Recorder:
+    """動画用に画面を 30コマ/秒の PNG で保存する（F9 で開始・停止）。
+    演出は実際の経過時間で動くので、保存が遅れてコマの時刻を飛ばしたら、同じ絵を重ねて埋める
+    （動画の速さが実際と同じになる）。保存は別のスレッドで行い、画面を止めない。"""
+    REC_FPS = 30
+
+    def __init__(self, folder: str):
+        self.root = Path(folder)
+        self.on = False
+        self.clip = 0
+        self.n = 0
+        self.next_t = 0.0
+        self.q = queue.Queue(maxsize=600)
+        self.th = threading.Thread(target=self._writer, daemon=True)
+        self.th.start()
+
+    def toggle(self) -> None:
+        self.on = not self.on
+        if self.on:
+            self.clip += 1
+            while (self.root / f"clip{self.clip}").exists():
+                self.clip += 1
+            (self.root / f"clip{self.clip}").mkdir(parents=True)
+            self.n = 0
+            self.next_t = time.perf_counter()
+        print(f"録画{'開始' if self.on else '停止'}: {self.root / f'clip{self.clip}'}（{self.n} コマ）", flush=True)
+
+    def capture(self, surf) -> None:
+        if not self.on:
+            return
+        now = time.perf_counter()
+        if now < self.next_t:
+            return
+        data = pygame.image.tobytes(surf, "RGB")
+        while self.next_t <= now:  # 飛ばした時刻の分も、同じ絵で埋める
+            self.q.put((self.root / f"clip{self.clip}" / f"{self.n:05d}.png", data, surf.get_size()))
+            self.n += 1
+            self.next_t += 1 / self.REC_FPS
+
+    def _writer(self) -> None:
+        while True:
+            item = self.q.get()
+            if item is None:
+                return
+            path, data, size = item
+            pygame.image.save(pygame.image.frombytes(data, size, "RGB"), str(path))
+
+    def close(self) -> None:
+        if self.on:
+            self.toggle()
+        self.q.put(None)
+        self.th.join()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--mute", action="store_true", help="効果音を出さない")
+    ap.add_argument("--record", metavar="DIR", help="F9 で録画できるようにする（PNG の保存先）")
     args = ap.parse_args()
-    App(args.seed, args.mute).run()
+    App(args.seed, args.mute, args.record).run()
 
 
 if __name__ == "__main__":
