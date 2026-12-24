@@ -1,5 +1,5 @@
 import { AbsoluteFill, Img, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import { CLIPS, FPS, PlayScene, RESULT, SCENES, Scene, TITLE, VersusScene } from "./scenes";
+import { CLIPS, FPS, OUTRO, PlayScene, RESULT, SCENES, Scene, TITLE, VersusScene } from "./scenes";
 
 const FONT = '"Noto Sans CJK JP", "Noto Sans JP", sans-serif';
 const BG = "#fff7e8";
@@ -7,7 +7,8 @@ const INK = "#5a3e2b";
 const PINK = "#ff6b8b";
 const s2f = (s: number) => Math.round(s * FPS);
 
-export const totalFrames = () => s2f(TITLE.seconds) + SCENES.reduce((a, p) => a + s2f(p.seconds), 0) + s2f(RESULT.seconds);
+export const totalFrames = () =>
+  s2f(TITLE.seconds) + SCENES.reduce((a, p) => a + s2f(p.seconds), 0) + s2f(RESULT.seconds) + s2f(OUTRO.seconds);
 
 const pop = (frame: number, fps: number, delay = 0) => spring({ frame: frame - delay, fps, config: { damping: 12 } });
 
@@ -23,7 +24,7 @@ const Title: React.FC = () => {
   const { fps } = useVideoConfig();
   return (
     <AbsoluteFill style={{ background: BG, justifyContent: "center", alignItems: "center", fontFamily: FONT, color: INK }}>
-      <div style={{ fontSize: 150, fontWeight: 900, transform: `scale(${pop(f, fps)})` }}>🐔 {TITLE.title}</div>
+      <div style={{ fontSize: 150, fontWeight: 900, transform: `scale(${pop(f, fps)})` }}>🐥 {TITLE.title}</div>
       <div style={{ fontSize: 56, marginTop: 40, opacity: interpolate(f, [12, 24], [0, 1], { extrapolateRight: "clamp" }) }}>
         {TITLE.tagline}
       </div>
@@ -38,8 +39,8 @@ const Play: React.FC<{ p: PlayScene }> = ({ p }) => {
   const g2 = pop(f, fps, 18);
   return (
     <AbsoluteFill style={{ background: BG, fontFamily: FONT, color: INK, flexDirection: "row", alignItems: "center" }}>
-      <Img src={clipSrc(p.clip, p.from, f, p.speed)} style={{ height: 900, marginLeft: 40, borderRadius: 24, boxShadow: "0 8px 30px #0002" }} />
-      <div style={{ flex: 1, padding: "0 50px" }}>
+      <Img src={clipSrc(p.clip, p.from, f, p.speed)} style={{ height: 960, marginLeft: 40, flexShrink: 0, borderRadius: 24, boxShadow: "0 8px 30px #0002" }} />
+      <div style={{ flex: 1, padding: "0 30px", textAlign: "center" }}>
         <div style={{ fontSize: 68, fontWeight: 900, lineHeight: 1.35, color: PINK, whiteSpace: "pre-line", transform: `translateX(${(1 - g) * 200}px)`, opacity: Math.min(1, g) }}>
           {p.caption}
         </div>
@@ -101,6 +102,28 @@ const Result: React.FC = () => {
   );
 };
 
+// 2. 締め：にわとりとひよこの列が横切って、問いかけとタイトル。最後は暗くなる
+const Outro: React.FC = () => {
+  const f = useCurrentFrame();
+  const { fps, width } = useVideoConfig();
+  const len = s2f(OUTRO.seconds);
+  const x = interpolate(f, [0, len], [-900, width + 100]);
+  const g = pop(f, fps, 8);
+  const g2 = pop(f, fps, 30);
+  const fade = interpolate(f, [len - 12, len], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  return (
+    <AbsoluteFill style={{ background: BG, fontFamily: FONT, color: INK, justifyContent: "center", alignItems: "center" }}>
+      <div style={{ position: "absolute", top: 150, left: x, fontSize: 110, whiteSpace: "nowrap" }}>
+        🐥🐥🐥🐥
+        <span style={{ display: "inline-block", transform: "scaleX(-1)" }}>🐔</span>
+      </div>
+      <div style={{ fontSize: 96, fontWeight: 900, color: PINK, marginTop: 120, transform: `scale(${g})` }}>{OUTRO.question}</div>
+      <div style={{ fontSize: 64, fontWeight: 900, marginTop: 50, opacity: Math.min(1, g2) }}>🐥 {TITLE.title}</div>
+      <AbsoluteFill style={{ background: "#000", opacity: fade }} />
+    </AbsoluteFill>
+  );
+};
+
 const renderScene = (s: Scene) => (s.kind === "play" ? <Play p={s} /> : <Versus v={s} />);
 
 export const HiyokoPV: React.FC = () => {
@@ -119,6 +142,7 @@ export const HiyokoPV: React.FC = () => {
       {seq(s2f(TITLE.seconds), <Title />, "title")}
       {SCENES.map((s, i) => seq(s2f(s.seconds), renderScene(s), `scene${i}`))}
       {seq(s2f(RESULT.seconds), <Result />, "result")}
+      {seq(s2f(OUTRO.seconds), <Outro />, "outro")}
     </AbsoluteFill>
   );
 };

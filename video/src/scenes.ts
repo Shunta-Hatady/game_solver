@@ -68,3 +68,9 @@ export const RESULT = {
   ],
   note: "同じ seed の200ゲームの平均点",
 };
+
+// 締め（最後の場面）：ひよこの列が横切って、問いかけとタイトル。最後は暗くなる
+export const OUTRO = {
+  seconds: 3,
+  question: "あなたのソルバーは 何点とれる？",
+};
