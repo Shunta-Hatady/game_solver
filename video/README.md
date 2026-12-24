@@ -17,6 +17,15 @@ uv run python kit/pg_hiyoko.py --seed 0 --record video/public/clips
 - 30コマ/秒の PNG で保存される（1秒 = 30コマ。何コマ目から使うかは、ファイル名の番号で分かる）。
 - 録画中は右上に赤い点が点滅する（動画には写らない）。
 
+ソルバーに1ゲーム打たせて録画することもできる（画面は出ない）。
+```
+uv run python video/record_auto.py --seed 27 --solver 3 --name mc27   # 1=rule 2=lookahead 3=mcplan
+```
+`public/clips/mc27/log.json` に、コマごとの [手数, 点, 列の羽数, ベル, ねむり草, おうち時間か] が入る。見せ場のコマを探すのに使う。
+
+録画（`public/clips/`）は大きい（1ゲーム約90MB）ので git に入れていない。mcplan は毎回少し手が変わるので、
+撮り直すと同じ場面にならない。今の動画に使っている mc27・rule27・mc30 は消さないこと。
+
 ## 2. 場面と字幕を決める
 `src/scenes.ts` を書きかえる。
 - `PLAY` に、使う録画（`clip`）、何コマ目から（`from`）、何秒（`seconds`）、字幕（`caption`・`sub`）を並べる。

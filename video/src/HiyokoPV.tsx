@@ -1,5 +1,5 @@
 import { AbsoluteFill, Img, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import { FPS, PLAY, PlayScene, RESULT, TITLE } from "./scenes";
+import { CLIPS, FPS, PlayScene, RESULT, SCENES, Scene, TITLE, VersusScene } from "./scenes";
 
 const FONT = '"Noto Sans CJK JP", "Noto Sans JP", sans-serif';
 const BG = "#fff7e8";
@@ -7,9 +7,16 @@ const INK = "#5a3e2b";
 const PINK = "#ff6b8b";
 const s2f = (s: number) => Math.round(s * FPS);
 
-export const totalFrames = () => s2f(TITLE.seconds) + PLAY.reduce((a, p) => a + s2f(p.seconds), 0) + s2f(RESULT.seconds);
+export const totalFrames = () => s2f(TITLE.seconds) + SCENES.reduce((a, p) => a + s2f(p.seconds), 0) + s2f(RESULT.seconds);
 
 const pop = (frame: number, fps: number, delay = 0) => spring({ frame: frame - delay, fps, config: { damping: 12 } });
+
+// 録画の何コマ目を出すか（早送りと、最後のコマで止める）
+const clipSrc = (clip: string, from: number, f: number, speed = 1) => {
+  const last = (CLIPS[clip] ?? 1e9) - 1;
+  const n = Math.min(last, from + Math.floor(f * speed));
+  return staticFile(`clips/${clip}/${String(n).padStart(5, "0")}.png`);
+};
 
 const Title: React.FC = () => {
   const f = useCurrentFrame();
@@ -17,7 +24,7 @@ const Title: React.FC = () => {
   return (
     <AbsoluteFill style={{ background: BG, justifyContent: "center", alignItems: "center", fontFamily: FONT, color: INK }}>
       <div style={{ fontSize: 150, fontWeight: 900, transform: `scale(${pop(f, fps)})` }}>🐔 {TITLE.title}</div>
-      <div style={{ fontSize: 56, marginTop: 40, opacity: interpolate(f, [15, 30], [0, 1], { extrapolateRight: "clamp" }) }}>
+      <div style={{ fontSize: 56, marginTop: 40, opacity: interpolate(f, [12, 24], [0, 1], { extrapolateRight: "clamp" }) }}>
         {TITLE.tagline}
       </div>
     </AbsoluteFill>
@@ -27,14 +34,42 @@ const Title: React.FC = () => {
 const Play: React.FC<{ p: PlayScene }> = ({ p }) => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const n = String(p.from + f).padStart(5, "0");
+  const g = pop(f, fps);
+  const g2 = pop(f, fps, 18);
   return (
     <AbsoluteFill style={{ background: BG, fontFamily: FONT, color: INK, flexDirection: "row", alignItems: "center" }}>
-      <Img src={staticFile(`clips/${p.clip}/${n}.png`)} style={{ height: 940, marginLeft: 40, borderRadius: 24, boxShadow: "0 8px 30px #0002" }} />
-      <div style={{ flex: 1, padding: "0 50px", transform: `translateX(${(1 - pop(f, fps)) * 200}px)`, opacity: pop(f, fps) }}>
-        <div style={{ fontSize: 72, fontWeight: 900, lineHeight: 1.3, color: PINK }}>{p.caption}</div>
-        {p.sub && <div style={{ fontSize: 46, marginTop: 30, lineHeight: 1.4 }}>{p.sub}</div>}
+      <Img src={clipSrc(p.clip, p.from, f, p.speed)} style={{ height: 900, marginLeft: 40, borderRadius: 24, boxShadow: "0 8px 30px #0002" }} />
+      <div style={{ flex: 1, padding: "0 50px" }}>
+        <div style={{ fontSize: 68, fontWeight: 900, lineHeight: 1.35, color: PINK, whiteSpace: "pre-line", transform: `translateX(${(1 - g) * 200}px)`, opacity: Math.min(1, g) }}>
+          {p.caption}
+        </div>
+        {p.sub && (
+          <div style={{ fontSize: 46, marginTop: 30, lineHeight: 1.45, whiteSpace: "pre-line", transform: `translateX(${(1 - g2) * 200}px)`, opacity: Math.min(1, g2) }}>
+            {p.sub}
+          </div>
+        )}
       </div>
+    </AbsoluteFill>
+  );
+};
+
+const Versus: React.FC<{ v: VersusScene }> = ({ v }) => {
+  const f = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const side = (c: { clip: string; label: string }, color: string) => (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+      <div style={{ fontSize: 52, fontWeight: 900, color, marginBottom: 16 }}>{c.label}</div>
+      <Img src={clipSrc(c.clip, v.from, f, v.speed)} style={{ width: 880, borderRadius: 20, boxShadow: "0 8px 30px #0002" }} />
+    </div>
+  );
+  return (
+    <AbsoluteFill style={{ background: BG, fontFamily: FONT, color: INK, alignItems: "center" }}>
+      <div style={{ fontSize: 72, fontWeight: 900, marginTop: 50, color: PINK, transform: `scale(${pop(f, fps)})` }}>{v.caption}</div>
+      <div style={{ display: "flex", gap: 60, marginTop: 40 }}>
+        {side(v.left, "#c9971a")}
+        {side(v.right, PINK)}
+      </div>
+      {v.speed && v.speed > 1 && <div style={{ position: "absolute", bottom: 30, right: 50, fontSize: 36, opacity: 0.6 }}>▶▶ {v.speed}倍速</div>}
     </AbsoluteFill>
   );
 };
@@ -48,7 +83,7 @@ const Result: React.FC = () => {
       <div style={{ fontSize: 96, fontWeight: 900, color: PINK, transform: `scale(${pop(f, fps)})`, transformOrigin: "left" }}>{RESULT.title}</div>
       <div style={{ marginTop: 60 }}>
         {RESULT.bars.map((b, i) => {
-          const g = pop(f, fps, 15 + i * 12);
+          const g = pop(f, fps, 10 + i * 10);
           return (
             <div key={b.file} style={{ display: "flex", alignItems: "center", margin: "36px 0" }}>
               <div style={{ width: 620, flexShrink: 0, fontSize: 44, whiteSpace: "nowrap" }}>
@@ -66,17 +101,23 @@ const Result: React.FC = () => {
   );
 };
 
+const renderScene = (s: Scene) => (s.kind === "play" ? <Play p={s} /> : <Versus v={s} />);
+
 export const HiyokoPV: React.FC = () => {
   let t = 0;
   const seq = (len: number, el: React.ReactNode, key: string) => {
-    const s = <Sequence key={key} from={t} durationInFrames={len}>{el}</Sequence>;
+    const s = (
+      <Sequence key={key} from={t} durationInFrames={len}>
+        {el}
+      </Sequence>
+    );
     t += len;
     return s;
   };
   return (
     <AbsoluteFill>
       {seq(s2f(TITLE.seconds), <Title />, "title")}
-      {PLAY.map((p, i) => seq(s2f(p.seconds), <Play p={p} />, `play${i}`))}
+      {SCENES.map((s, i) => seq(s2f(s.seconds), renderScene(s), `scene${i}`))}
       {seq(s2f(RESULT.seconds), <Result />, "result")}
     </AbsoluteFill>
   );
