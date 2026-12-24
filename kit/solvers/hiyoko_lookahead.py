@@ -17,14 +17,12 @@ import importlib.util
 from pathlib import Path
 
 FUTURE_RATE = 0.5
-NAP_NEAR = 1  # ねむり草を使う、ねこと列の近さ。2 より 1 のほうが良かった（seed 1000〜1099 で +5.7）
 
 _spec = importlib.util.spec_from_file_location("hiyoko_mcplan_for_lookahead",
                                                Path(__file__).with_name("hiyoko_mcplan.py"))
 M = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(M)
 P = M.P
-M.NAP_NEAR = NAP_NEAR  # このファイル専用に読み込んだ mcplan なので、mcplan 本体の値は変わらない
 
 
 class FixedRng:
