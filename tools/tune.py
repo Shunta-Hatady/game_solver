@@ -1,6 +1,7 @@
 """ソルバーの定数を差し替えて点を測る。
 uv run python tools/tune.py SOLVER.py SEED_START N 'NAME=value;NAME2=value' ...
 lookahead の場合 M.NAME で mcplan 側の定数も変えられる。各設定の seed ごとの点を JSON で出す。
+NAME を G.NAME と書くと、ゲームのルールの定数（例: G.ITEM_RULE=False）を変えられる。
 """
 import importlib.util
 import json
@@ -29,6 +30,8 @@ for conf in sys.argv[4:]:
     for kv in filter(None, conf.split(";")):
         name, val = kv.split("=", 1)
         obj = S
+        if name.startswith("G."):
+            obj, name = G, name[2:]
         while "." in name:
             head, name = name.split(".", 1)
             obj = getattr(obj, head)
