@@ -16,7 +16,7 @@ const pop = (frame: number, fps: number, delay = 0) => spring({ frame: frame - d
 const clipSrc = (clip: string, from: number, f: number, speed = 1) => {
   const last = (CLIPS[clip] ?? 1e9) - 1;
   const n = Math.min(last, from + Math.floor(f * speed));
-  return staticFile(`clips/${clip}/${String(n).padStart(5, "0")}.png`);
+  return staticFile(`frames/${clip}/${String(n).padStart(5, "0")}.jpg`);  // pack_frames.py が書き出したコマ
 };
 
 // ---- 飾り（ゲームのキャラクターの絵は public/sprites/。video/make_sprites.py で書き出す） ----

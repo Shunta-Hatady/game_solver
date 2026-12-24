@@ -1,0 +1,88 @@
+{
+  "fps": 30,
+  "clips": {
+    "mc27": 883,
+    "rule27": 781,
+    "mc30": 925
+  },
+  "title": {
+    "seconds": 3,
+    "title": "ひよこのおさんぽ",
+    "tagline": "ひよこを集めて巣へ。ねこに列を切られるな！"
+  },
+  "scenes": [
+    {
+      "kind": "play",
+      "clip": "mc27",
+      "from": 40,
+      "seconds": 3,
+      "caption": "拾うと\n列が伸びる",
+      "sub": "巣に帰ると\n羽数² 点"
+    },
+    {
+      "kind": "play",
+      "clip": "mc27",
+      "from": 236,
+      "seconds": 3,
+      "caption": "ねこが来た！",
+      "sub": "帰る？ 粘る？\nアイテムを使う？"
+    },
+    {
+      "kind": "play",
+      "clip": "mc27",
+      "from": 335,
+      "seconds": 4,
+      "caption": "11羽で\nおうち時間に\n帰ると…",
+      "sub": "一気に +252点！"
+    },
+    {
+      "kind": "play",
+      "clip": "mc30",
+      "from": 530,
+      "seconds": 3,
+      "caption": "欲ばると…",
+      "sub": "ねこに切られて\n6羽が逃げた"
+    },
+    {
+      "kind": "versus",
+      "left": {
+        "clip": "rule27",
+        "label": "決まりで打つ　78点"
+      },
+      "right": {
+        "clip": "mc27",
+        "label": "先を読んで打つ　329点"
+      },
+      "from": 0,
+      "seconds": 4,
+      "speed": 7.5,
+      "caption": "同じ盤面でも、打ち方で点が変わる"
+    }
+  ],
+  "result": {
+    "seconds": 4,
+    "title": "読むほど強い",
+    "bars": [
+      {
+        "name": "決まりで打つ",
+        "file": "rule",
+        "score": 101.0
+      },
+      {
+        "name": "手ごわいねこを想定して読む",
+        "file": "lookahead",
+        "score": 125.8
+      },
+      {
+        "name": "本物のねこで何度も試す",
+        "file": "mcplan",
+        "score": 154.8
+      }
+    ],
+    "note": "同じ seed の200ゲームの平均点"
+  },
+  "outro": {
+    "seconds": 3,
+    "question": "あなたは 何点とれる？"
+  }
+}
