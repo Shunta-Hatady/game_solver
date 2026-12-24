@@ -4,6 +4,9 @@ uv run python video/make_sprites.py   → video/public/sprites/*.png
 
 絵は kit/pg_hiyoko.py の draw_chick・draw_hen・draw_cat などを、そのまま呼んで描く。
 ひよこは大きさを指定できるので大きく描く。にわとり・ねこ・巣は大きさが決まっているので、描いてから拡大する。
+
+pygame のなめらかな線（輪郭のぼかし）は、透明な背景に直接描くと色が混ざらず、半透明の点が残って透けて見える。
+そこで、黒い背景と白い背景に同じ絵を描き、2枚の色の差から透明さを計算し直す（差が大きいほど透明）。
 """
 import os
 import sys
@@ -23,12 +26,30 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     app = P.App(0, True)
 
-    def save(name, size, draw, scale=1):
-        s = pygame.Surface(size, pygame.SRCALPHA)
+    def on(bg, size, draw, scale):
+        s = pygame.Surface(size)
+        s.fill(bg)
         draw(s, size[0] / 2, size[1] / 2)
         if scale != 1:
             s = pygame.transform.smoothscale(s, (int(size[0] * scale), int(size[1] * scale)))
-        pygame.image.save(s, str(out / f"{name}.png"))
+        return s
+
+    def save(name, size, draw, scale=1):
+        black = on((0, 0, 0), size, draw, scale)
+        white = on((255, 255, 255), size, draw, scale)
+        bk, wh = pygame.image.tobytes(black, "RGB"), pygame.image.tobytes(white, "RGB")
+        rgba = bytearray(len(bk) // 3 * 4)
+        for i in range(len(bk) // 3):
+            b = bk[3 * i:3 * i + 3]
+            w = wh[3 * i:3 * i + 3]
+            a = 255 - round(sum(w[k] - b[k] for k in range(3)) / 3)  # 黒と白の差が 0 なら不透明
+            a = max(0, min(255, a))
+            rgba[4 * i + 3] = a
+            if a:
+                for k in range(3):
+                    rgba[4 * i + k] = min(255, round(b[k] * 255 / a))  # 黒の背景 = 色 × 不透明さ
+        img = pygame.image.frombytes(bytes(rgba), black.get_size(), "RGBA")
+        pygame.image.save(img, str(out / f"{name}.png"))
 
     sc = 5  # ひよこは5倍の大きさで描く
     for color in "ywb":
