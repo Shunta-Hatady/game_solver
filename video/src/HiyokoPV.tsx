@@ -19,15 +19,100 @@ const clipSrc = (clip: string, from: number, f: number, speed = 1) => {
   return staticFile(`clips/${clip}/${String(n).padStart(5, "0")}.png`);
 };
 
+// ---- 飾り（ゲームのキャラクターの絵は public/sprites/。video/make_sprites.py で書き出す） ----
+const Sprite: React.FC<{ name: string; size: number; style?: React.CSSProperties }> = ({ name, size, style }) => (
+  <Img src={staticFile(`sprites/${name}.png`)} style={{ width: size, position: "absolute", ...style }} />
+);
+
+// 5まいの花びらの花（ゲームの庭の花と同じ形）
+const Flower: React.FC<{ x: number; y: number; size: number; color: string }> = ({ x, y, size, color }) => (
+  <svg width={size} height={size} viewBox="-10 -10 20 20" style={{ position: "absolute", left: x, top: y }}>
+    {[0, 72, 144, 216, 288].map((a) => (
+      <circle key={a} cx={4.2 * Math.sin((a * Math.PI) / 180)} cy={-4.2 * Math.cos((a * Math.PI) / 180)} r={3.6} fill={color} />
+    ))}
+    <circle r={2.4} fill="#ffcf4d" />
+  </svg>
+);
+
+const FLOWER_COLORS = ["#ff9db5", "#ffffff", "#ffd166", "#a0c4ff"];
+// 位置は固定（毎回同じ絵にするため、乱数は使わない）
+const SKY_FLOWERS = [
+  [90, 80, 46], [300, 170, 30], [1650, 90, 50], [1820, 230, 32], [1480, 40, 28], [520, 60, 26], [1240, 150, 24], [140, 330, 28], [1760, 420, 26],
+];
+const DOTS = [
+  [220, 120, 60], [1550, 260, 80], [760, 110, 40], [1100, 60, 50], [60, 520, 70], [1860, 600, 60], [420, 380, 36], [1380, 420, 44],
+];
+
+// 庭：上は水玉と花、下は芝のマス目（ゲームと同じ色）
+const Garden: React.FC = () => {
+  const f = useCurrentFrame();
+  const tile = 120;
+  const top = 1080 - tile * 3;
+  return (
+    <AbsoluteFill style={{ background: BG }}>
+      {DOTS.map(([x, y, r], i) => (
+        <div key={i} style={{ position: "absolute", left: x, top: y + 6 * Math.sin(f / 20 + i), width: r, height: r, borderRadius: "50%", background: ["#ffe3ea", "#fff0c2", "#dff3d2", "#e4ecff"][i % 4] }} />
+      ))}
+      {SKY_FLOWERS.map(([x, y, sz], i) => (
+        <div key={i} style={{ position: "absolute", left: 0, top: 0, transform: `rotate(${f * 0.6 + i * 40}deg)`, transformOrigin: `${x + sz / 2}px ${y + sz / 2}px` }}>
+          <Flower x={x} y={y} size={sz} color={FLOWER_COLORS[i % 4]} />
+        </div>
+      ))}
+      {Array.from({ length: 3 * 16 }, (_, k) => {
+        const r = Math.floor(k / 16), c = k % 16;
+        return (
+          <div key={k} style={{ position: "absolute", left: c * tile + 4, top: top + r * tile + 4, width: tile - 8, height: tile - 8, borderRadius: 18, background: (r + c) % 2 ? "#bce3a2" : "#c8eab0" }} />
+        );
+      })}
+      {[[60, 0], [330, 1], [700, 2], [1010, 3], [1290, 0], [1590, 1], [1830, 2], [180, 2], [880, 1], [1460, 3]].map(([x, ci], i) => (
+        <Flower key={i} x={x} y={top + [40, 150, 270][i % 3]} size={28} color={FLOWER_COLORS[ci]} />
+      ))}
+    </AbsoluteFill>
+  );
+};
+
+// にわとりを先頭に、ひよこが一列でついて歩く（ゲームの列と同じ）。x は先頭の位置
+const Train: React.FC<{ x: number; y: number; cat?: boolean }> = ({ x, y, cat }) => {
+  const f = useCurrentFrame();
+  const chicks = ["y", "w", "b", "y", "w"];
+  const hop = (i: number) => -Math.abs(Math.sin((f + i * 5) / 4)) * 14;
+  return (
+    <>
+      <Sprite name="hen_r" size={190} style={{ left: x, top: y - 40 + hop(0) }} />
+      {chicks.map((c, i) => (
+        <Sprite key={i} name={`chick_${c}_r`} size={130} style={{ left: x - 120 - i * 115, top: y + hop(i + 1) }} />
+      ))}
+      {cat && <Sprite name="cat" size={190} style={{ left: x - 120 - chicks.length * 115 - 140, top: y - 45 + hop(9) * 0.6 }} />}
+    </>
+  );
+};
+
+const ChickIcon: React.FC<{ size: number }> = ({ size }) => {
+  const f = useCurrentFrame();
+  return (
+    <Img src={staticFile("sprites/chick_y_r.png")}
+      style={{ width: size, verticalAlign: "middle", marginRight: size * 0.1, transform: `translateY(${-Math.abs(Math.sin(f / 6)) * size * 0.12}px) rotate(${Math.sin(f / 6) * 6}deg)` }} />
+  );
+};
+
 const Title: React.FC = () => {
   const f = useCurrentFrame();
-  const { fps } = useVideoConfig();
+  const { fps, width } = useVideoConfig();
+  const len = s2f(TITLE.seconds);
   return (
-    <AbsoluteFill style={{ background: BG, justifyContent: "center", alignItems: "center", fontFamily: FONT, color: INK }}>
-      <div style={{ fontSize: 150, fontWeight: 900, transform: `scale(${pop(f, fps)})` }}>🐥 {TITLE.title}</div>
-      <div style={{ fontSize: 56, marginTop: 40, opacity: interpolate(f, [12, 24], [0, 1], { extrapolateRight: "clamp" }) }}>
-        {TITLE.tagline}
-      </div>
+    <AbsoluteFill style={{ fontFamily: FONT, color: INK }}>
+      <Garden />
+      <Sprite name="nest" size={300} style={{ left: 1540, top: 650 }} />
+      <Train x={interpolate(f, [0, len], [-100, width * 0.62])} y={680} cat />
+      <AbsoluteFill style={{ justifyContent: "center", alignItems: "center", paddingBottom: 380 }}>
+        <div style={{ fontSize: 150, fontWeight: 900, transform: `scale(${pop(f, fps)})`, whiteSpace: "nowrap", textShadow: "0 6px 0 #fff, 0 10px 24px #0001" }}>
+          <ChickIcon size={170} />
+          {TITLE.title}
+        </div>
+        <div style={{ fontSize: 56, marginTop: 30, background: "#ffffffcc", borderRadius: 40, padding: "10px 40px", opacity: interpolate(f, [12, 24], [0, 1], { extrapolateRight: "clamp" }) }}>
+          {TITLE.tagline}
+        </div>
+      </AbsoluteFill>
     </AbsoluteFill>
   );
 };
@@ -102,23 +187,29 @@ const Result: React.FC = () => {
   );
 };
 
-// 2. 締め：にわとりとひよこの列が横切って、問いかけとタイトル。最後は暗くなる
+// 締め：庭をにわとりとひよこの列が横切って、問いかけとタイトル。最後は暗くなる
 const Outro: React.FC = () => {
   const f = useCurrentFrame();
   const { fps, width } = useVideoConfig();
   const len = s2f(OUTRO.seconds);
-  const x = interpolate(f, [0, len], [-900, width + 100]);
-  const g = pop(f, fps, 8);
-  const g2 = pop(f, fps, 30);
+  const g = pop(f, fps, 6);
+  const g2 = pop(f, fps, 24);
   const fade = interpolate(f, [len - 12, len], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
-    <AbsoluteFill style={{ background: BG, fontFamily: FONT, color: INK, justifyContent: "center", alignItems: "center" }}>
-      <div style={{ position: "absolute", top: 150, left: x, fontSize: 110, whiteSpace: "nowrap" }}>
-        🐥🐥🐥🐥
-        <span style={{ display: "inline-block", transform: "scaleX(-1)" }}>🐔</span>
-      </div>
-      <div style={{ fontSize: 96, fontWeight: 900, color: PINK, marginTop: 120, transform: `scale(${g})` }}>{OUTRO.question}</div>
-      <div style={{ fontSize: 64, fontWeight: 900, marginTop: 50, opacity: Math.min(1, g2) }}>🐥 {TITLE.title}</div>
+    <AbsoluteFill style={{ fontFamily: FONT, color: INK }}>
+      <Garden />
+      <Sprite name="bell" size={190} style={{ left: 110, top: 90 + Math.sin(f / 7) * 12, transform: `rotate(${Math.sin(f / 4) * 12}deg)` }} />
+      <Sprite name="nap" size={190} style={{ left: 1620, top: 80 + Math.cos(f / 7) * 12 }} />
+      <Sprite name="chick_w_r" size={150} style={{ left: 170, top: 400 - Math.abs(Math.sin(f / 5)) * 30 }} />
+      <Sprite name="chick_b_l" size={150} style={{ left: 1600, top: 400 - Math.abs(Math.sin(f / 5 + 1)) * 30 }} />
+      <Train x={interpolate(f, [0, len], [-150, width + 750])} y={680} />
+      <AbsoluteFill style={{ justifyContent: "center", alignItems: "center", paddingBottom: 380 }}>
+        <div style={{ fontSize: 110, fontWeight: 900, color: PINK, transform: `scale(${g})`, textShadow: "0 6px 0 #fff, 0 10px 24px #0001" }}>{OUTRO.question}</div>
+        <div style={{ fontSize: 72, fontWeight: 900, marginTop: 40, opacity: Math.min(1, g2), whiteSpace: "nowrap" }}>
+          <ChickIcon size={90} />
+          {TITLE.title}
+        </div>
+      </AbsoluteFill>
       <AbsoluteFill style={{ background: "#000", opacity: fade }} />
     </AbsoluteFill>
   );
